@@ -57,6 +57,15 @@ git tags. v0.4.0 is the first tag and covers everything since V0.3.1
   when Claude Code's per-process records stop naming a session, since then no
   session's liveness can be read.
 
+### saturday-voice
+
+- Quick-ack clips are saved to disk after their first synthesis and
+  reloaded on later starts (`--ack-cache`, default
+  `~/.cache/saturday/voice-acks`; empty turns it off). The TTS container
+  scales to zero when idle, so each restart used to wait on a cold
+  synthesis of all five phrases. The cache key covers the TTS URL, voice
+  and phrase, so changing any of them re-synthesizes that clip.
+
 ## v0.4.0 — 2026-09-29
 
 ### saturday-cockpit (new)
