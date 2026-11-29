@@ -58,7 +58,7 @@ func TestRotationKeepsTheLastBoundaryOnAndTheNewestMetadataBeforeIt(t *testing.T
 	before, _ := os.ReadFile(path)
 	st, _ := os.Stat(path)
 
-	if _, err := rotate(path, 0, false, t.TempDir()); err != nil {
+	if _, err := rotate(path, opts{quiet: minQuiet, home: t.TempDir()}); err != nil {
 		t.Fatal(err)
 	}
 	after, _ := os.ReadFile(path)
@@ -99,7 +99,7 @@ func TestALiveSessionIsNeverRotated(t *testing.T) {
 	os.WriteFile(filepath.Join(home, ".claude", "sessions", fmt.Sprintf("%d.json", os.Getpid())), []byte(rec), 0o600)
 	before, _ := os.ReadFile(path)
 
-	if _, err := rotate(path, 0, false, home); err == nil || !strings.Contains(err.Error(), "live") {
+	if _, err := rotate(path, opts{quiet: minQuiet, home: home}); err == nil || !strings.Contains(err.Error(), "live") {
 		t.Fatalf("want a refusal naming the live process, got %v", err)
 	}
 	if after, _ := os.ReadFile(path); string(after) != string(before) {
@@ -112,7 +112,7 @@ func TestARecentlyWrittenTranscriptIsNeverRotated(t *testing.T) {
 	path := transcript(t, dir)
 	now := time.Now()
 	os.Chtimes(path, now, now)
-	if _, err := rotate(path, 0, false, t.TempDir()); err == nil {
+	if _, err := rotate(path, opts{quiet: minQuiet, home: t.TempDir()}); err == nil {
 		t.Fatal("a transcript written seconds ago was rotated")
 	}
 }
@@ -121,7 +121,7 @@ func TestATranscriptUnderTheThresholdOrNeverCompactedIsLeftAlone(t *testing.T) {
 	dir := t.TempDir()
 	path := transcript(t, dir)
 	before, _ := os.ReadFile(path)
-	if msg, err := rotate(path, 1<<40, false, t.TempDir()); err != nil || msg != "" {
+	if msg, err := rotate(path, opts{minBytes: 1 << 40, quiet: minQuiet, home: t.TempDir()}); err != nil || msg != "" {
 		t.Fatalf("under the threshold: want a silent no-op, got %q %v", msg, err)
 	}
 
@@ -129,7 +129,7 @@ func TestATranscriptUnderTheThresholdOrNeverCompactedIsLeftAlone(t *testing.T) {
 	os.WriteFile(plain, []byte(strings.ReplaceAll(string(before), "compact_boundary", "other")), 0o600)
 	old := time.Now().Add(-time.Hour)
 	os.Chtimes(plain, old, old)
-	if msg, err := rotate(plain, 0, false, t.TempDir()); err != nil || msg != "" {
+	if msg, err := rotate(plain, opts{quiet: minQuiet, home: t.TempDir()}); err != nil || msg != "" {
 		t.Fatalf("never compacted: want a silent no-op, got %q %v", msg, err)
 	}
 	if after, _ := os.ReadFile(path); string(after) != string(before) {
@@ -137,5 +137,59 @@ func TestATranscriptUnderTheThresholdOrNeverCompactedIsLeftAlone(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "archive")); err == nil {
 		t.Fatal("a no-op wrote an archive")
+	}
+}
+
+func TestASessionsRecordFormatNobodyCanReadStopsEveryRotation(t *testing.T) {
+	dir := t.TempDir()
+	path := transcript(t, dir)
+	home := t.TempDir()
+	os.MkdirAll(filepath.Join(home, ".claude", "sessions"), 0o700)
+	os.WriteFile(filepath.Join(home, ".claude", "sessions", "4242.json"), []byte(`{"pid":4242,"session":"renamed-field"}`), 0o600)
+	before, _ := os.ReadFile(path)
+
+	if _, err := rotate(path, opts{quiet: minQuiet, home: home}); err == nil || !strings.Contains(err.Error(), "format changed") {
+		t.Fatalf("want a refusal naming the unreadable records, got %v", err)
+	}
+	if after, _ := os.ReadFile(path); string(after) != string(before) {
+		t.Fatal("a transcript was cut while no session's liveness could be read")
+	}
+}
+
+func TestASweepRotatesOnlyLargeIdleTranscriptsAndSkipsBusyOnes(t *testing.T) {
+	needZstd(t)
+	projects := t.TempDir()
+	idleDir, busyDir, smallDir := filepath.Join(projects, "a"), filepath.Join(projects, "b"), filepath.Join(projects, "c")
+	for _, d := range []string{idleDir, busyDir, smallDir} {
+		os.MkdirAll(d, 0o700)
+	}
+	idle := transcript(t, idleDir)
+	busy := transcript(t, busyDir)
+	recent := time.Now().Add(-time.Hour) // inside a 24h idle window
+	os.Chtimes(busy, recent, recent)
+	old := time.Now().Add(-48 * time.Hour)
+	os.Chtimes(idle, old, old)
+	small := filepath.Join(smallDir, "tiny.jsonl")
+	os.WriteFile(small, []byte(`{"parentUuid":null,"subtype":"compact_boundary"}`+"\n"), 0o600)
+	os.Chtimes(small, old, old)
+	busyBefore, _ := os.ReadFile(busy)
+	idleBefore, _ := os.Stat(idle)
+
+	var out strings.Builder
+	failed := sweep(projects, opts{minBytes: 100 << 10, quiet: 24 * time.Hour, home: t.TempDir()}, &out)
+	if failed != 0 {
+		t.Fatalf("sweep reported %d failures:\n%s", failed, out.String())
+	}
+	if st, _ := os.Stat(idle); st.Size() >= idleBefore.Size() {
+		t.Fatalf("the large idle transcript was not rotated:\n%s", out.String())
+	}
+	if after, _ := os.ReadFile(busy); string(after) != string(busyBefore) {
+		t.Fatal("a transcript written inside the idle window was rotated")
+	}
+	if _, err := os.Stat(filepath.Join(smallDir, "archive")); err == nil {
+		t.Fatal("a transcript under the size floor was archived")
+	}
+	if !strings.Contains(out.String(), "1 rotated, 1 skipped as in use, 0 failed") {
+		t.Fatalf("unexpected summary:\n%s", out.String())
 	}
 }

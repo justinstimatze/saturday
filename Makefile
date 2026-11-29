@@ -10,7 +10,7 @@ LDFLAGS := -ldflags "-X main.version=$(VERSION)"
 GOBIN   := $(shell go env GOPATH)/bin
 BINDIR  := bin
 
-.PHONY: all build install test vet lint tidy hooks ci version clean shell-check
+.PHONY: all build install install-timer test vet lint tidy hooks ci version clean shell-check
 
 all: build
 
@@ -38,6 +38,18 @@ install:
 	@cd saturday-voice    && go build $(LDFLAGS) -o $(GOBIN)/saturday-voice .
 	@cd transcript-rotate && go build $(LDFLAGS) -o $(GOBIN)/saturday-transcript-rotate .
 	@echo "installed $(VERSION) → $(GOBIN)/"
+
+# The daily transcript sweep (deploy/systemd/): installs its binary and the
+# two user units, then starts the timer. Undo: systemctl --user disable --now
+# saturday-transcript-rotate.timer.
+UNITDIR := $(HOME)/.config/systemd/user
+install-timer:
+	@cd transcript-rotate && go build $(LDFLAGS) -o $(GOBIN)/saturday-transcript-rotate .
+	@mkdir -p $(UNITDIR)
+	@install -m 0644 deploy/systemd/saturday-transcript-rotate.service deploy/systemd/saturday-transcript-rotate.timer $(UNITDIR)/
+	@systemctl --user daemon-reload
+	@systemctl --user enable --now saturday-transcript-rotate.timer
+	@systemctl --user list-timers saturday-transcript-rotate.timer --no-pager
 
 test:
 	@go test ./...
