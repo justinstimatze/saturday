@@ -89,10 +89,22 @@ var ExpanderTool = Tool{
 // is populated by mayor's runArcRefresher (slow-loop, 5min cadence). Cache
 // prefix bumped so prior arc-blind caches don't shadow arc-aware output.
 func RunExpand(apiKey, cacheDir, utterance string, target State) (map[string]any, error) {
+	return RunExpandWith(apiKey, cacheDir, ExpanderModel, utterance, target)
+}
+
+// RunExpandWith is RunExpand on a chosen model, for evals that compare
+// expander models. The default model keeps its old cache key; any other
+// model is part of the key, so a cached answer from one model is never
+// served for another.
+func RunExpandWith(apiKey, cacheDir, model, utterance string, target State) (map[string]any, error) {
 	stateJSON, _ := json.MarshalIndent(target, "", "  ")
 	userText := fmt.Sprintf("utterance:\n%s\n\nsession state:\n%s", utterance, string(stateJSON))
 	stateKey, _ := json.Marshal(target)
 	sys := ExpanderSystem + "\n\n--- voice register (saturday.effigy) ---\n\n" + EffigyForPrompt()
-	cid := CacheKey("expand-v3-sonnet-effigy-arc", utterance, string(stateKey))
-	return CachedCall(apiKey, ExpanderModel, sys, userText, ExpanderTool, cacheDir, cid)
+	prefix := "expand-v3-sonnet-effigy-arc"
+	if model != ExpanderModel {
+		prefix += "@" + model
+	}
+	cid := CacheKey(prefix, utterance, string(stateKey))
+	return CachedCall(apiKey, model, sys, userText, ExpanderTool, cacheDir, cid)
 }
