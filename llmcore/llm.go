@@ -144,14 +144,16 @@ func structuredSchema(in map[string]any) map[string]any {
 // structuredRequest turns req's forced tool call into an output_config.format
 // request on the same schema. Structured outputs require additionalProperties
 // false on the object, so the schema is copied and that is set. Sonnet 5.5
-// also gets thinking off (between_tools), matching the thinking-free calls
-// these tools were written for; the other models here can't turn it off.
+// keeps its default adaptive thinking at effort low (see below).
 func structuredRequest(req *APIRequest, tool Tool) {
 	schema := structuredSchema(tool.InputSchema)
 	req.Tools, req.ToolChoice = nil, nil
 	req.OutputConfig = map[string]any{"format": map[string]any{"type": "json_schema", "schema": schema}}
 	if req.Model == "claude-sonnet-5-5" {
-		req.Thinking = map[string]any{"type": "between_tools"}
+		// With thinking off, Sonnet 5.5 looped on "(.)" inside a string
+		// field until max_tokens on 9 of 30 expander calls. Low-effort
+		// adaptive thinking is the default thinking mode with less of it.
+		req.OutputConfig["effort"] = "low"
 	}
 	// These models write longer replies; at 1024 a Sonnet 5.5 expansion
 	// stopped at max_tokens mid-JSON. The model is in their cache keys
