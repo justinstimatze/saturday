@@ -135,7 +135,8 @@
 #                                   # slot (the Alt+N number, not tmux's
 #                                   # pane index). STATE: busy/idle/... from
 #                                   # Claude's session record, suspended,
-#                                   # dead, or watch.
+#                                   # frozen (cgroup paused, e.g. by a
+#                                   # memory protector), dead, or watch.
 #   restart, wake and watch are tmux-only (ttmux has no respawn, pane pid
 #   or detached split). bin/saturday-cockpit-term opens the cockpit in a
 #   terminal window of its own, for callers without one.
@@ -731,7 +732,8 @@ add_watch_pane() {
 # pane_state prints what a pane is doing, for status: dead (exited, held by
 # remain-on-exit), suspended (ctrl+z — claude handles SIGTSTP itself and
 # stays in state S, so only its on-screen notice gives it away; `wake`
-# clears it), watch for a watch pane, else the session record's own status
+# clears it), frozen (a memory protector paused the pane's cgroup; it
+# thaws when that protector does), watch for a watch pane, else the session record's own status
 # (busy, idle, ...), else "-".
 pane_state() {
     local pane="$1" pid="$2" dead="$3" kind="$4" v
@@ -740,6 +742,7 @@ pane_state() {
         grep -q 'Claude Code has been suspended'; then
         echo suspended; return
     fi
+    if [ "$pid" != "-" ] && pane_frozen "$pid"; then echo frozen; return; fi
     if [ "$kind" = "watch" ]; then echo watch; return; fi
     if [ "$pid" != "-" ] && v="$(session_field "$pid" status)" && [ -n "$v" ]; then
         echo "$v"; return

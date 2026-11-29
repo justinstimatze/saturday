@@ -170,6 +170,13 @@ head -c $((2 << 20)) /dev/zero >> "$big"
         "$(cat "$rot/argv")|$(tail -n1 "$rot/out")" "-min-mb 1 $big |launched"
     exit "$fails"
 ) || fails=$((fails + $?))
+fz="$fixture/frozen"; mkdir -p "$fz/proc/77" "$fz/proc/78" "$fz/cg/app/a.scope" "$fz/cg/app/b.scope"
+printf '0::/app/a.scope\n' > "$fz/proc/77/cgroup"; printf 'populated 1\nfrozen 1\n' > "$fz/cg/app/a.scope/cgroup.events"
+printf '0::/app/b.scope\n' > "$fz/proc/78/cgroup"; printf 'populated 1\nfrozen 0\n' > "$fz/cg/app/b.scope/cgroup.events"
+pf() { COCKPIT_PROC_ROOT="$fz/proc" COCKPIT_CGROUP_ROOT="$fz/cg" pane_frozen "$1" && echo yes || echo no; }
+same "pane_frozen: frozen scope" "$(pf 77)" "yes"
+same "pane_frozen: thawed scope" "$(pf 78)" "no"
+same "pane_frozen: no such pid"  "$(pf 79)" "no"
 same "dash/undash round trip"  "$(undash "$(dash '')")|$(undash "$(dash 'a	b')")" "|a b"
 
 if [ "$fails" -gt 0 ]; then
