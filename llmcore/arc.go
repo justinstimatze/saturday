@@ -66,7 +66,7 @@ func RunArc(apiKey, cacheDir string, state State) (string, error) {
 	stateJSON, _ := json.MarshalIndent(state, "", "  ")
 	userText := fmt.Sprintf("session snapshot:\n%s", string(stateJSON))
 	stateKey, _ := json.Marshal(state)
-	cid := CacheKey("arc-v1", string(stateKey))
+	cid := CacheKey(modelKey("arc-v1", SummarizerModel, legacyHaiku), string(stateKey))
 	out, err := CachedCall(apiKey, SummarizerModel, ArcSystem, userText, ArcTool, cacheDir, cid)
 	if err != nil {
 		return "", err

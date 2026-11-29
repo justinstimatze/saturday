@@ -66,7 +66,7 @@ var ClassifierTool = Tool{
 // state.
 func RunClassify(apiKey, cacheDir, utterance string) (string, float64, string, error) {
 	userText := fmt.Sprintf("utterance:\n%s", utterance)
-	cid := CacheKey("classify-v1", utterance)
+	cid := CacheKey(modelKey("classify-v1", RouterModel, legacyHaiku), utterance)
 	out, err := CachedCall(apiKey, RouterModel, ClassifierSystem, userText, ClassifierTool, cacheDir, cid)
 	if err != nil {
 		return "", 0, "", err

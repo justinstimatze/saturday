@@ -120,7 +120,7 @@ inject — see `saturday-mayor/main.go::withCallsignRule`.
 | Inject substrate     | `tmux send-keys` is primary. Headless `claude --resume --print` is fallback. |
 | STT                  | `faster-whisper small.en`, int8, on CPU.                                   |
 | TTS                  | Kokoro-ONNX, default voice `af_heart`.                                     |
-| Models               | Anthropic API. `claude-sonnet-4-6` (expander), `claude-haiku-4-5` (router/summarizer). Server-side prompt cache active on the shared system-prompt seam. |
+| Models               | Anthropic API. `claude-sonnet-4-6` (expander), `claude-haiku-5-5` (router/summarizer, thinking off). Server-side prompt cache active on the shared system-prompt seam. |
 | Local swap           | `llmcore/` is the only surface: the HTTP transport in `llm.go` plus six model-ID constants in the per-role files. An OpenAI-compatible local backend (Ollama / vLLM / llama.cpp-server) should drop in; not yet tested. |
 | Tests                | Pure-helper coverage only — feedback loop, wake-word, project-name decoding. The orchestration logic is untested. |
 

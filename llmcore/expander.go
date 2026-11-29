@@ -101,10 +101,6 @@ func RunExpandWith(apiKey, cacheDir, model, utterance string, target State) (map
 	userText := fmt.Sprintf("utterance:\n%s\n\nsession state:\n%s", utterance, string(stateJSON))
 	stateKey, _ := json.Marshal(target)
 	sys := ExpanderSystem + "\n\n--- voice register (saturday.effigy) ---\n\n" + EffigyForPrompt()
-	prefix := "expand-v3-sonnet-effigy-arc"
-	if model != ExpanderModel {
-		prefix += "@" + model
-	}
-	cid := CacheKey(prefix, utterance, string(stateKey))
+	cid := CacheKey(modelKey("expand-v3-sonnet-effigy-arc", model, legacyExpander), utterance, string(stateKey))
 	return CachedCall(apiKey, model, sys, userText, ExpanderTool, cacheDir, cid)
 }

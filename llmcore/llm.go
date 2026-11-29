@@ -34,15 +34,33 @@ import (
 const (
 	APIURL     = "https://api.anthropic.com/v1/messages"
 	APIVersion = "2023-06-01"
-	// RouterModel — runs on every utterance; latency-sensitive, Haiku.
-	RouterModel = "claude-haiku-4-5"
+	// RouterModel — runs on every utterance; latency-sensitive, Haiku. Haiku
+	// 5.5 (thinking off) scored 29/30 on the router eval against Haiku 4.5's
+	// 26-27, at half the latency (eval/router/README.md).
+	RouterModel = "claude-haiku-5-5"
 	// ExpanderModel — V0.2.7: upgraded to Sonnet. The hotphrase ("would you
 	// kindly") is an explicit user opt-in to the expand path, so the user
 	// has already accepted the latency tax; trade ms for fewer over-cautious
 	// asks/declines. Phase 3 summarizer stays on Haiku via SummarizerModel.
 	ExpanderModel   = "claude-sonnet-4-6"
-	SummarizerModel = "claude-haiku-4-5"
+	SummarizerModel = "claude-haiku-5-5"
+
+	// legacyHaiku and legacyExpander are the models each cache-key prefix
+	// was first written for. modelKey leaves those keys as they were.
+	legacyHaiku    = "claude-haiku-4-5"
+	legacyExpander = "claude-sonnet-4-6"
 )
+
+// modelKey returns prefix unchanged when model is the one prefix's cache
+// entries were written with, and prefix@model otherwise, so an answer
+// cached for one model is never served for another, and switching a
+// default model doesn't strand or reuse the old entries.
+func modelKey(prefix, model, legacy string) string {
+	if model == legacy {
+		return prefix
+	}
+	return prefix + "@" + model
+}
 
 // apiURL is APIURL by default — a var, not a direct reference to the
 // const, so tests can point CachedCall/CachedCallStreaming at a fake

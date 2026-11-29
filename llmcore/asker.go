@@ -78,7 +78,7 @@ func buildAskRequest(utterance string, ctx AskContext) (sys, userText, cid strin
 		utterance, string(ctxJSON))
 	sys = AskerSystem + "\n\n--- voice register (saturday.effigy) ---\n\n" + EffigyForPrompt()
 	ctxKey, _ := json.Marshal(ctx)
-	cid = CacheKey("ask-v1", utterance, string(ctxKey))
+	cid = CacheKey(modelKey("ask-v1", SummarizerModel, legacyHaiku), utterance, string(ctxKey))
 	return sys, userText, cid
 }
 

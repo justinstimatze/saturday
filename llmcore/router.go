@@ -66,10 +66,6 @@ func RunRouteWith(apiKey, cacheDir, model, utterance string, cands []State) (map
 	// V0.2.8: bumped prefix because RouterSystem now describes session_arc
 	// as a routing signal. Old "route-baseline" entries were generated
 	// against an arc-unaware prompt and could mislead replays.
-	prefix := "route-baseline-arc-v1"
-	if model != RouterModel {
-		prefix += "@" + model
-	}
-	cid := CacheKey(prefix, utterance, string(candKey))
+	cid := CacheKey(modelKey("route-baseline-arc-v1", model, legacyHaiku), utterance, string(candKey))
 	return CachedCall(apiKey, model, RouterSystem, userText, RouterTool, cacheDir, cid)
 }
