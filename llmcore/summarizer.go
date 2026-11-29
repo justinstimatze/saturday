@@ -63,7 +63,7 @@ var SummarizerTool = Tool{
 func RunSummarize(apiKey, cacheDir, utterance, result string) (string, error) {
 	userText := fmt.Sprintf("utterance:\n%s\n\nresult:\n%s", utterance, result)
 	sys := SummarizerSystem + "\n\n--- voice register (saturday.effigy) ---\n\n" + EffigyForPrompt()
-	cid := CacheKey("summary-v2", utterance, result)
+	cid := CacheKey(modelKey("summary-v2", SummarizerModel, legacyHaiku), utterance, result)
 	out, err := CachedCall(apiKey, SummarizerModel, sys, userText, SummarizerTool, cacheDir, cid)
 	if err != nil {
 		return "", err

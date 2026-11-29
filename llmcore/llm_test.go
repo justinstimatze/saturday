@@ -306,3 +306,12 @@ func TestCachedCallStreamingThinkingOff(t *testing.T) {
 		t.Error("streaming call on a model without forced tool use should refuse")
 	}
 }
+
+func TestModelKey(t *testing.T) {
+	if got := modelKey("p", "claude-haiku-4-5", legacyHaiku); got != "p" {
+		t.Errorf("legacy model changed its key: %q", got)
+	}
+	if got := modelKey("p", "claude-haiku-5-5", legacyHaiku); got != "p@claude-haiku-5-5" {
+		t.Errorf("new model shares a key: %q", got)
+	}
+}
