@@ -96,6 +96,14 @@ strip_resume() {
     printf '%s\n' "${out[*]}"
 }
 
+# shq <s> prints <s> single-quoted for /bin/sh. bash's printf %q falls back
+# to $'...' for non-ASCII text under a C locale, which dash, the /bin/sh that
+# tmux runs launch lines with, reads as literal characters.
+shq() {
+    local q="'\\''"
+    printf "'%s'" "${1//\'/$q}"
+}
+
 # COCKPIT_RESUME_PROMPT is the first message a resumed session receives.
 # Without one, a resumed claude sits at an empty prompt: its background tasks,
 # Monitor watches and message waits (dispatch-wait) died with the old process,
@@ -110,7 +118,7 @@ COCKPIT_RESUME_PROMPT_DEFAULT="saturday-cockpit resumed this session in a new pr
 with_kickoff() {
     local prompt="${COCKPIT_RESUME_PROMPT-$COCKPIT_RESUME_PROMPT_DEFAULT}"
     if [ -n "$prompt" ] && [ -n "$(resume_id "$1")" ]; then
-        printf '%s %q\n' "$1" "$prompt"
+        printf '%s %s\n' "$1" "$(shq "$prompt")"
     else
         printf '%s\n' "$1"
     fi
@@ -247,18 +255,49 @@ transcript_mtime() {
 # never cuts without a checked archive. Any refusal or failure leaves the
 # file as it was and the resume goes ahead on it, so this never blocks one.
 rotate_transcript() {
-    local mb="${COCKPIT_ROTATE_MB:-200}" f bin
-    [ "$mb" = 0 ] && return 0
-    f="$HOME/.claude/projects/$(encode_project_dir "$1")/$2.jsonl"
-    [ -f "$f" ] || return 0
-    [ "$(stat -c %s "$f" 2>/dev/null || echo 0)" -ge $((mb << 20)) ] || return 0
+    local f bin
+    f="$(transcript_path "$1" "$2")"
+    bin="$(rotate_bin_for "$f" "$2")" || return 0
+    echo "saturday-cockpit: $2's transcript is over ${COCKPIT_ROTATE_MB:-200} MB; archiving and rotating it before the resume" >&2
+    "$bin" -min-mb "${COCKPIT_ROTATE_MB:-200}" "$f" >&2 || true
+}
+
+# rotate_on_launch <abs-dir> <session-id> prints a shell fragment for the
+# front of a restart's launch line, or nothing when the transcript is under
+# the threshold. A restart can't rotate beforehand: the session is still live
+# then, and saturday-transcript-rotate also refuses a file written in the last
+# two minutes, which a session that just exited always has. So the respawned
+# pane waits until the file has been quiet that long, rotates, and only then
+# execs claude. The fragment ends in "; " and is plain sh, since tmux runs the
+# launch line with /bin/sh.
+rotate_on_launch() {
+    local f bin mb="${COCKPIT_ROTATE_MB:-200}"
+    f="$(transcript_path "$1" "$2")"
+    bin="$(rotate_bin_for "$f" "$2")" || return 0
+    printf 'echo %s; while [ $(( $(date +%%s) - $(stat -c %%Y %s) )) -lt 130 ]; do sleep 5; done; %s -min-mb %s %s; ' \
+        "$(shq "saturday-cockpit: transcript over $mb MB; rotating it once it has been quiet 2 minutes, then resuming")" \
+        "$(shq "$f")" "$(shq "$bin")" "$(shq "$mb")" "$(shq "$f")"
+}
+
+# transcript_path <abs-dir> <session-id> prints where the transcript lives.
+transcript_path() {
+    printf '%s\n' "$HOME/.claude/projects/$(encode_project_dir "$1")/$2.jsonl"
+}
+
+# rotate_bin_for <transcript> <session-id> prints the rotate tool's path when
+# the transcript is at or over COCKPIT_ROTATE_MB, and fails otherwise (under
+# the threshold, rotation off, no file, or the tool not built).
+rotate_bin_for() {
+    local mb="${COCKPIT_ROTATE_MB:-200}" bin
+    [ "$mb" = 0 ] && return 1
+    [ -f "$1" ] || return 1
+    [ "$(stat -c %s "$1" 2>/dev/null || echo 0)" -ge $((mb << 20)) ] || return 1
     bin="$(dirname "${BASH_SOURCE[0]}")/saturday-transcript-rotate"
     [ -x "$bin" ] || bin="$(command -v saturday-transcript-rotate)" || {
         echo "saturday-cockpit: $2's transcript is over ${mb} MB and saturday-transcript-rotate isn't built (make build); resuming it whole" >&2
-        return 0
+        return 1
     }
-    echo "saturday-cockpit: $2's transcript is over ${mb} MB; archiving and rotating it before the resume" >&2
-    "$bin" -min-mb "$mb" "$f" >&2 || true
+    printf '%s\n' "$bin"
 }
 
 # taken_sids <live-slot>... prints the session id of every manifest row
