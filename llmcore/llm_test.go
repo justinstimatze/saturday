@@ -283,3 +283,26 @@ func TestCachedCallStructuredOutputs(t *testing.T) {
 		t.Error("caller's schema was modified")
 	}
 }
+
+// TestCachedCallStreamingThinkingOff: a model that thinks by default gets
+// thinking disabled on the streaming path too, since its forced tool call
+// can't run with thinking on.
+func TestCachedCallStreamingThinkingOff(t *testing.T) {
+	var got map[string]any
+	body := buildSSEBody([]string{`{"reply":"ok"}`})
+	withFakeAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		w.Header().Set("content-type", "text/event-stream")
+		_, _ = w.Write([]byte(body))
+	})
+	tool := Tool{Name: "t", InputSchema: map[string]any{"type": "object"}}
+	if _, err := CachedCallStreaming("k", "claude-haiku-5-5", "sys", "u", tool, t.TempDir(), "cid", "reply", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if th, _ := got["thinking"].(map[string]any); th["type"] != "disabled" {
+		t.Errorf("thinking: got %v", got["thinking"])
+	}
+	if _, err := CachedCallStreaming("k", "claude-sonnet-5-5", "sys", "u", tool, t.TempDir(), "cid", "reply", nil, nil); err == nil {
+		t.Error("streaming call on a model without forced tool use should refuse")
+	}
+}

@@ -510,6 +510,11 @@ func CachedCallStreaming(apiKey, model, system, userText string, tool Tool, cach
 	if cancelled != nil && cancelled() {
 		return nil, ErrCancelled
 	}
+	// The streaming decoder reads tool-input deltas, which only a forced
+	// tool call produces; structured outputs would stream text instead.
+	if noForcedTool[model] {
+		return nil, fmt.Errorf("llmcore: %s has no forced tool use, and streaming calls don't support structured outputs yet", model)
+	}
 
 	req := APIRequest{
 		Model:     model,
@@ -526,6 +531,9 @@ func CachedCallStreaming(apiKey, model, system, userText string, tool Tool, cach
 			"type": "tool",
 			"name": tool.Name,
 		},
+	}
+	if thinksByDefault[model] {
+		req.Thinking = map[string]any{"type": "disabled"}
 	}
 	body, _ := json.Marshal(req)
 	httpReq, err := http.NewRequestWithContext(context.Background(), "POST", apiURL, bytes.NewReader(body))
