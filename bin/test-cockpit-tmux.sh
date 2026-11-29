@@ -97,6 +97,10 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$fixture/launches" ] && break; sleep 0.1
 same "  resuming the slot's own session" "$(cat "$fixture/launches")" "--resume sess-own"
 same "  in slot 2's pane" "$(tmux display-message -p -t "$p2" '#{pane_dead}')" "0"
 
+CLAUDE_CMD="$fake --resume sess-newer" "$cockpit" add "$jup" > "$fixture/add2.out" 2>&1
+same "add with --resume <id> in CLAUDE_CMD names that session" \
+    "$(grep -c 'resume sess-newer (named in CLAUDE_CMD, last written' "$fixture/add2.out")" "1"
+
 if [ "$fails" -gt 0 ]; then
     cat "$fixture/add.out" 2>/dev/null
     echo "$fails failure(s)"

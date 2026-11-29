@@ -465,6 +465,13 @@ plan_launches() {
             fi
             misses+=("$abs")
             LAUNCH_NOTES+=("fresh session (no prior session found)")
+        elif sid="$(resume_id "$base")" && [ -n "$sid" ]; then
+            # A session id passed in CLAUDE_CMD ('claude --resume <id>').
+            if transcript_exists "$abs" "$sid"; then
+                LAUNCH_NOTES+=("resume $sid (named in CLAUDE_CMD, last written $(transcript_mtime "$abs" "$sid"))")
+            else
+                LAUNCH_NOTES+=("resume $sid (named in CLAUDE_CMD; no transcript for it in this dir)")
+            fi
         else
             LAUNCH_NOTES+=("fresh session")
         fi
