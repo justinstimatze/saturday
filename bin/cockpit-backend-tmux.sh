@@ -139,5 +139,14 @@ backend_apply_border_format() {
     tmux set-option -t "$SESSION" remain-on-exit on
     tmux set-window-option -t "$SESSION" pane-border-status top
     tmux set-window-option -t "$SESSION" pane-border-format \
-        " $(_tmux_pane_hotkey_label):#{?@cockpit_title,#{@cockpit_title},#{b:pane_current_path}} "
+        " $(_tmux_pane_hotkey_label):#{?@cockpit_title,#{@cockpit_title},#{b:pane_current_path}}#{?@cockpit_attn, #{@cockpit_attn},} "
+    # The status line runs `attention` every status-interval: it marks
+    # panes that need the user (see cockpit_attention) and lists them.
+    # COCKPIT_ATTENTION=0 leaves the status line alone.
+    if [ "${COCKPIT_ATTENTION:-1}" != 0 ]; then
+        local self
+        self="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/saturday-cockpit"
+        tmux set-option -t "$SESSION" status-right-length 60
+        tmux set-option -t "$SESSION" status-right "#($self attention '#{session_name}') %H:%M "
+    fi
 }

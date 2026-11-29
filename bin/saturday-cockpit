@@ -137,6 +137,15 @@
 #                                   # Claude's session record, suspended,
 #                                   # frozen (cgroup paused, e.g. by a
 #                                   # memory protector), dead, or watch.
+#   saturday-cockpit attention [session]
+#                                   # mark the panes that need you on their
+#                                   # border and print them ("?11 ●5 *3"):
+#                                   # ? dialog, ● stopped at the prompt,
+#                                   # * frozen, x dead. The status line runs
+#                                   # it on its own every status-interval;
+#                                   # COCKPIT_ATTENTION=0 at launch or add
+#                                   # leaves the status line alone. Reads
+#                                   # activity through gantline if present.
 #   restart, wake and watch are tmux-only (ttmux has no respawn, pane pid
 #   or detached split). bin/saturday-cockpit-term opens the cockpit in a
 #   terminal window of its own, for callers without one.
@@ -785,6 +794,39 @@ cockpit_status() {
     } | column -t -s $'\t'
 }
 
+# pane_attention prints the mark for a pane that needs the user, or nothing:
+# ? a dialog (permission prompt, picker), ● claude stopped at its prompt,
+# * frozen (a memory protector paused its cgroup), x dead. Activity comes
+# from gantline, which reads the pane's screen; Claude's own session record
+# says busy for panes sitting at an empty prompt, so it can't serve here.
+# Without gantline only frozen and dead are marked.
+pane_attention() {
+    local pane="$1" pid="$2" dead="$3" kind="$4" js
+    if [ "$dead" = "1" ]; then echo x; return; fi
+    if [ "$pid" != "-" ] && pane_frozen "$pid"; then echo '*'; return; fi
+    [ "$kind" = "watch" ] && return 0
+    command -v gantline >/dev/null || return 0
+    js="$(gantline status --pane "$pane" --json 2>/dev/null)" || return 0
+    if grep -q '"dialog": *"' <<< "$js" || grep -q '"dialog": *{' <<< "$js"; then echo '?'; return; fi
+    grep -q '"activity": *"stopped"' <<< "$js" && echo '●'
+    return 0
+}
+
+# cockpit_attention stores each slotted pane's mark in its @cockpit_attn
+# option, which the border label shows, and prints the marked slots for the
+# status line ("●5 ?11"). The cockpit's status-right runs it every
+# status-interval; it takes about 50 ms a pane.
+cockpit_attention() {
+    local pane slot pid dead kind mark out=()
+    while IFS=$'\t' read -r pane slot pid dead _ _ _ kind _; do
+        [ "$slot" = "-" ] && continue
+        mark="$(pane_attention "$pane" "$pid" "$dead" "$kind")"
+        tmux set-option -p -t "$pane" @cockpit_attn "$mark" 2>/dev/null
+        [ -n "$mark" ] && out+=("$mark$slot")
+    done < <(backend_pane_details | sort -t$'\t' -k2,2n)
+    printf '%s\n' "${out[*]}"
+}
+
 # stub_cmd_for <dir> <role> <inst> <delay_ms> prints the placeholder command
 # for a --boot pane: the dir's basename as the label, plus the instrument
 # role/subsystem and start delay that make each pane a DIFFERENT instrument
@@ -990,6 +1032,14 @@ case "${1:-}" in
         else
             echo "saturday-cockpit: no session running."
         fi
+        exit 0
+        ;;
+    attention)
+        # Run by the status line (see backend_apply_border_format); an
+        # optional session name lets that call name its own session.
+        [ -n "${2:-}" ] && SESSION="$2"
+        require_tmux_backend attention
+        backend_has_session && cockpit_attention
         exit 0
         ;;
     status)

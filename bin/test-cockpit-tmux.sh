@@ -77,6 +77,9 @@ same() { # same <name> <got> <want>
 panes() { tmux list-panes -s -t cc-test 2>/dev/null | wc -l; }
 
 build
+same "attention lists the dead slot" "$("$cockpit" attention cc-test 2>&1)" "x2"
+same "  and marks its border option" "$(tmux show -p -t "$p2" -v @cockpit_attn)" "x"
+same "  and leaves the watch pane unmarked" "$(tmux show -p -t "$p1" -v @cockpit_attn)" ""
 "$cockpit" status > /dev/null 2>&1
 same "status keeps a dead pane's last session id" "$(awk -F'\t' '$1 == 2 { print $7 }' "$manifest")" "sess-own"
 
@@ -98,6 +101,8 @@ same "  resuming the slot's own session" "$(cat "$fixture/launches")" "--resume 
 same "  in slot 2's pane" "$(tmux display-message -p -t "$p2" '#{pane_dead}')" "0"
 
 CLAUDE_CMD="$fake --resume sess-newer" "$cockpit" add "$jup" > "$fixture/add2.out" 2>&1
+same "add points the status line at attention" \
+    "$(tmux show -t cc-test -v status-right | grep -c "saturday-cockpit attention '#{session_name}'")" "1"
 same "add with --resume <id> in CLAUDE_CMD names that session" \
     "$(grep -c 'resume sess-newer (named in CLAUDE_CMD, last written' "$fixture/add2.out")" "1"
 big="$proj/sess-big.jsonl"; printf '{"type":"user","cwd":"%s","sessionId":"sess-big"}\n' "$jup" > "$big"

@@ -68,6 +68,13 @@ git tags. v0.4.0 is the first tag and covers everything since V0.3.1
 
 ### saturday-cockpit (more)
 
+- Panes that need you are marked on their border, and the status line
+  lists them (`●5 ?11`): `?` a dialog, `●` claude stopped at its prompt,
+  `*` frozen, `x` dead. `saturday-cockpit attention` computes it, and the
+  status line runs that every `status-interval`. Activity comes from
+  `gantline`, which reads the pane's screen, because Claude Code's session
+  record says busy for a pane sitting at an empty prompt.
+  `COCKPIT_ATTENTION=0` leaves the status line alone.
 - `status` shows `frozen` for a pane whose cgroup is paused, as a memory
   protector such as pressured does under pressure. It reads the scope's
   `cgroup.events`, so it reports a freeze that has taken effect.
