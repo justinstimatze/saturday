@@ -468,6 +468,7 @@ plan_launches() {
         elif sid="$(resume_id "$base")" && [ -n "$sid" ]; then
             # A session id passed in CLAUDE_CMD ('claude --resume <id>').
             if transcript_exists "$abs" "$sid"; then
+                rotate_transcript "$abs" "$sid"
                 LAUNCH_NOTES+=("resume $sid (named in CLAUDE_CMD, last written $(transcript_mtime "$abs" "$sid"))")
             else
                 LAUNCH_NOTES+=("resume $sid (named in CLAUDE_CMD; no transcript for it in this dir)")

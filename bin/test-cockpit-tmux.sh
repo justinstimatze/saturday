@@ -100,6 +100,11 @@ same "  in slot 2's pane" "$(tmux display-message -p -t "$p2" '#{pane_dead}')" "
 CLAUDE_CMD="$fake --resume sess-newer" "$cockpit" add "$jup" > "$fixture/add2.out" 2>&1
 same "add with --resume <id> in CLAUDE_CMD names that session" \
     "$(grep -c 'resume sess-newer (named in CLAUDE_CMD, last written' "$fixture/add2.out")" "1"
+big="$proj/sess-big.jsonl"; printf '{"type":"user","cwd":"%s","sessionId":"sess-big"}\n' "$jup" > "$big"
+truncate -s 2M "$big"
+CLAUDE_CMD="$fake --resume sess-big" COCKPIT_ROTATE_MB=1 "$cockpit" add "$jup" > "$fixture/add3.out" 2>&1
+same "  and trims that session's transcript when it's over the threshold" \
+    "$(grep -c "sess-big's transcript is over 1 MB" "$fixture/add3.out")" "1"
 
 if [ "$fails" -gt 0 ]; then
     cat "$fixture/add.out" 2>/dev/null
