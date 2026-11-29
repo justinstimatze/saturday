@@ -27,6 +27,11 @@ git tags. v0.4.0 is the first tag and covers everything since V0.3.1
   waits (dispatch-wait) are gone, and asks the session to re-arm them and
   carry on. Before this, a resumed session sat idle until someone typed.
   `COCKPIT_RESUME_PROMPT` replaces the text; empty turns it off.
+- Panes start with Claude Code's low-memory reap of idle background shells
+  turned off. The reap mostly killed a parked pane's message wait
+  (dispatch-wait), which left that session deaf until someone typed, and
+  Claude Code can't exempt one command. Idle dev servers and log tails now
+  survive memory pressure too. `COCKPIT_KEEP_BG_SHELLS=0` keeps the reap.
 - Before a resume, a transcript of 200 MB or more is archived whole
   (zstd, under the project's `archive/`) and cut to what the resume reads:
   everything from the last compaction on, plus the newest title, name and
