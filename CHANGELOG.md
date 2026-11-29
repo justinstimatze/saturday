@@ -4,6 +4,19 @@ Saturday had milestone labels (V0.2.x, V0.3.1) in `ROADMAP.md` before it had
 git tags. v0.4.0 is the first tag and covers everything since V0.3.1
 (2026-07-14).
 
+## Unreleased
+
+### saturday-cockpit
+
+- Before a resume, a transcript of 200 MB or more is archived whole
+  (zstd, under the project's `archive/`) and cut to what the resume reads:
+  everything from the last compaction on, plus the newest title, name and
+  mode records. Claude Code reads the whole file on resume, so a weeks-old
+  session of several GB showed a blank screen or ran the host out of
+  memory. The new `saturday-transcript-rotate` does the cut and refuses a
+  session that is live in any process or was written in the last two
+  minutes. `COCKPIT_ROTATE_MB` sets the threshold; 0 turns it off.
+
 ## v0.4.0 — 2026-09-29
 
 ### saturday-cockpit (new)

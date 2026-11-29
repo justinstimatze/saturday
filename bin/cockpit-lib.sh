@@ -213,6 +213,28 @@ transcript_exists() {
     [ -f "$HOME/.claude/projects/$(encode_project_dir "$1")/$2.jsonl" ]
 }
 
+# rotate_transcript <abs-dir> <session-id>: before a resume, archive a
+# transcript of COCKPIT_ROTATE_MB or more (default 200; 0 turns it off) whole
+# and cut the live copy to what the resume reads, from the last compaction on.
+# Claude Code reads the whole file on resume, and a weeks-old session's file
+# runs to gigabytes. saturday-transcript-rotate refuses a live session and
+# never cuts without a checked archive. Any refusal or failure leaves the
+# file as it was and the resume goes ahead on it, so this never blocks one.
+rotate_transcript() {
+    local mb="${COCKPIT_ROTATE_MB:-200}" f bin
+    [ "$mb" = 0 ] && return 0
+    f="$HOME/.claude/projects/$(encode_project_dir "$1")/$2.jsonl"
+    [ -f "$f" ] || return 0
+    [ "$(stat -c %s "$f" 2>/dev/null || echo 0)" -ge $((mb << 20)) ] || return 0
+    bin="$(dirname "${BASH_SOURCE[0]}")/saturday-transcript-rotate"
+    [ -x "$bin" ] || bin="$(command -v saturday-transcript-rotate)" || {
+        echo "saturday-cockpit: $2's transcript is over ${mb} MB and saturday-transcript-rotate isn't built (make build); resuming it whole" >&2
+        return 0
+    }
+    echo "saturday-cockpit: $2's transcript is over ${mb} MB; archiving and rotating it before the resume" >&2
+    "$bin" -min-mb "$mb" "$f" >&2 || true
+}
+
 # manifest_names lists every name a row answers to, for error messages.
 manifest_names() {
     manifest_rows | awk -F'\t' '
