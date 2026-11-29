@@ -49,7 +49,7 @@ backend_list_pane_ids() {
 # bin/saturday-cockpit); a pane from an older cockpit has none until
 # manifest_refresh adopts it.
 backend_pane_details() {
-    local f='#{pane_id}	#{?@cockpit_slot,#{@cockpit_slot},-}	#{pane_pid}	#{pane_dead}	#{?pane_start_command,#{pane_start_command},-}	#{pane_current_path}	#{?@cockpit_title,#{@cockpit_title},-}' k
+    local f='#{pane_id}	#{?@cockpit_slot,#{@cockpit_slot},-}	#{pane_pid}	#{pane_dead}	#{?pane_start_command,#{pane_start_command},-}	#{?pane_current_path,#{pane_current_path},-}	#{?@cockpit_title,#{@cockpit_title},-}' k
     for k in kind dir cmd sid; do f+="	#{?@cockpit_$k,#{@cockpit_$k},-}"; done
     tmux list-panes -s -t "$SESSION" -F "$f"
 }
@@ -78,6 +78,7 @@ backend_capture() { tmux capture-pane -t "$1" -p 2>/dev/null; }
 # backend_respawn swaps a pane's running command in place: same pane id,
 # position and pane options (@cockpit_slot, @cockpit_title), new process.
 backend_respawn() { tmux respawn-pane -k -t "$1" "$2"; }
+backend_kill_pane() { tmux kill-pane -t "$1"; }
 backend_pane_dead() { [ "$(tmux display-message -p -t "$1" '#{pane_dead}' 2>/dev/null)" = "1" ]; }
 
 backend_select_layout() { tmux select-layout -t "$SESSION:^" "$LAYOUT" >/dev/null; }
