@@ -21,6 +21,10 @@ git tags. v0.4.0 is the first tag and covers everything since V0.3.1
 - A dead pane's empty working directory no longer shifts the other columns
   of the pane listing, which had hidden its title and kind.
 
+- `restart <slot> <flags>` merges claude flags into a pane's command, e.g.
+  `restart 2 --dangerously-skip-permissions` or `restart 2 --model opus`. A
+  flag the pane already has is replaced with its value, and the result is
+  kept for later restarts and a bare `--resume` restore.
 - A session resumed by id (`--resume`, a bare `--resume` restore, or
   `restart`) now starts on a kick-off message instead of an empty prompt.
   It says the old process's background tasks, Monitor watches and message

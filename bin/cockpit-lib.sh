@@ -104,6 +104,47 @@ shq() {
     printf "'%s'" "${1//\'/$q}"
 }
 
+# with_flags <cmd> <flag> [<value>...] ... prints <cmd> with claude flags
+# merged in, for `restart <slot> <flags>`. Each flag takes the words after it
+# up to the next one starting with "-" as its values. A flag the command
+# already carries, bare or as --flag=value, is replaced along with its old
+# values, so `--model opus` swaps a model instead of adding a second one. A
+# command holding quote characters can't be split into words safely, so the
+# flags are only appended to it. Values that aren't plain words are quoted.
+with_flags() {
+    local cmd="$1" flag key w skip v
+    shift
+    local -a words out vals
+    if [[ "$cmd" == *[\'\"\\]* ]]; then
+        for v in "$@"; do cmd="$cmd $(shq_word "$v")"; done
+        printf '%s\n' "$cmd"
+        return
+    fi
+    read -r -a words <<< "$cmd"
+    while [ "$#" -gt 0 ]; do
+        flag="$1"; shift
+        vals=()
+        while [ "$#" -gt 0 ] && [ "${1#-}" = "$1" ]; do vals+=("$1"); shift; done
+        key="${flag%%=*}"
+        out=(); skip=0
+        for w in "${words[@]}"; do
+            if [ "$skip" = 1 ] && [ "${w#-}" = "$w" ]; then continue; fi
+            skip=0
+            if [ "$w" = "$key" ]; then skip=1; continue; fi
+            [ "${w%%=*}" = "$key" ] && [[ "$w" == *=* ]] && continue
+            out+=("$w")
+        done
+        words=("${out[@]}" "$(shq_word "$flag")")
+        for v in "${vals[@]}"; do words+=("$(shq_word "$v")"); done
+    done
+    printf '%s\n' "${words[*]}"
+}
+
+# shq_word <s> prints <s> as is when it is a plain word, else shq-quoted.
+shq_word() {
+    if [[ "$1" =~ ^[A-Za-z0-9_./:=@,+%-]+$ ]]; then printf '%s' "$1"; else shq "$1"; fi
+}
+
 # COCKPIT_RESUME_PROMPT is the first message a resumed session receives.
 # Without one, a resumed claude sits at an empty prompt: its background tasks,
 # Monitor watches and message waits (dispatch-wait) died with the old process,
