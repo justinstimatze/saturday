@@ -96,6 +96,26 @@ strip_resume() {
     printf '%s\n' "${out[*]}"
 }
 
+# COCKPIT_RESUME_PROMPT is the first message a resumed session receives.
+# Without one, a resumed claude sits at an empty prompt: its background tasks,
+# Monitor watches and message waits (dispatch-wait) died with the old process,
+# and nothing tells it so until a person types. Set it empty to resume silently.
+COCKPIT_RESUME_PROMPT_DEFAULT="saturday-cockpit resumed this session in a new process. Background tasks, Monitor watches and message waits (such as dispatch-wait) from before are gone: re-arm the ones you had running, read any messages that arrived meanwhile, then carry on from where you left off."
+
+# with_kickoff <cmd> prints <cmd> with the resume prompt appended as claude's
+# positional first message, shell-quoted for the `exec $cmd` launch line. Only
+# a command resuming a named session gets it: a fresh session or the
+# --resume picker has nothing to pick back up. Apply it at launch only, never
+# to what tag_pane records, so a restart doesn't stack a second prompt.
+with_kickoff() {
+    local prompt="${COCKPIT_RESUME_PROMPT-$COCKPIT_RESUME_PROMPT_DEFAULT}"
+    if [ -n "$prompt" ] && [ -n "$(resume_id "$1")" ]; then
+        printf '%s %q\n' "$1" "$prompt"
+    else
+        printf '%s\n' "$1"
+    fi
+}
+
 # resume_id prints the session id after `--resume` in a command string, if
 # there is one.
 resume_id() {

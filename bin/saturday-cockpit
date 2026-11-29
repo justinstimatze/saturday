@@ -172,6 +172,10 @@
 #                ttmux would need to close them).
 #   COCKPIT_RESTART_DELAY  seconds a self-restart waits before respawning
 #                (default 5), so the turn that asked for it can end.
+#   COCKPIT_RESUME_PROMPT  first message sent to every session resumed by id
+#                (--resume, bare --resume, restart). The default tells it the
+#                old process's background tasks and message waits are gone
+#                and to re-arm them; set it empty to resume silently.
 #   COCKPIT_WATCH_MAX_PANES  cockpit-window pane count at which `watch`
 #                opens a detached window of its own instead (default 9).
 #
@@ -299,7 +303,7 @@ ensure_pane_slots() {
 add_pane() {
     local dir="$1" cmd="${2:-$CLAUDE_CMD}" title="${3:-}"
     local pane_id
-    pane_id="$(backend_split "$SESSION" "$dir" "$cmd")"
+    pane_id="$(backend_split "$SESSION" "$dir" "$(with_kickoff "$cmd")")"
     backend_set_dir "$pane_id" "$dir"
     [ -n "$title" ] && backend_set_title "$pane_id" "$title"
     backend_set_slot "$pane_id" "$(next_free_slot)"
@@ -581,7 +585,7 @@ restart_pane() {
         rotate_transcript "$dir" "$sid"
         run="$cmd --resume $sid"
     fi
-    full="cd '$dir' && exec $run"
+    full="cd '$dir' && exec $(with_kickoff "$run")"
     tag_pane "$pane" "$kind" "$dir" "$run"
 
     if [ "$pane" = "${TMUX_PANE:-}" ]; then
@@ -607,7 +611,11 @@ restart_pane() {
         echo "saturday-cockpit: restarted slot $slot ($pane)${sid:+, resuming $sid}."
     fi
     if [ "$kind" != watch ]; then
-        echo "  Background tasks and Monitor watches from before the restart are gone; re-arm any that matter."
+        if [ -n "${COCKPIT_RESUME_PROMPT-$COCKPIT_RESUME_PROMPT_DEFAULT}" ]; then
+            echo "  Its first message asks it to re-arm the background tasks and watches the old process held."
+        else
+            echo "  Background tasks and Monitor watches from before the restart are gone; re-arm any that matter."
+        fi
     fi
 }
 
@@ -813,7 +821,7 @@ add_pane_pellicle() {
     fi
 
     local claude_pane_id
-    claude_pane_id="$(backend_split "$SESSION" "$dir" "$cmd")"
+    claude_pane_id="$(backend_split "$SESSION" "$dir" "$(with_kickoff "$cmd")")"
     backend_set_dir "$claude_pane_id" "$dir"
     [ -n "$title" ] && backend_set_title "$claude_pane_id" "$title"
     backend_set_slot "$claude_pane_id" "$(next_free_slot)"
@@ -1177,7 +1185,7 @@ if [ "$boot" -eq 1 ]; then
         "cd '$first' && exec $(stub_cmd_for "$first" main "" "$prim_delay")")"
     tmux set-option -t "$SESSION" remain-on-exit on
 else
-    firstpane="$(backend_new_session "$first" "$firstcmd")"
+    firstpane="$(backend_new_session "$first" "$(with_kickoff "$firstcmd")")"
 fi
 if [ -n "${LAUNCH_TITLES[0]}" ]; then backend_set_title "$firstpane" "${LAUNCH_TITLES[0]}"; fi
 tag_pane "$firstpane" claude "$first" "$firstcmd"
@@ -1263,7 +1271,7 @@ fi
 if [ "$boot" -eq 1 ]; then
     for idx in "${!boot_dirs[@]}"; do
         d="${boot_dirs[$idx]}"; cmd="${boot_cmds[$idx]}"; pane="${boot_pane_ids[$idx]}"
-        tmux respawn-pane -k -t "$pane" "cd '$d' && exec $cmd"
+        tmux respawn-pane -k -t "$pane" "cd '$d' && exec $(with_kickoff "$cmd")"
         wait_pane_settled "$pane" 5 ||
             echo "saturday-cockpit: warning: $d's pane didn't settle within 5s, continuing anyway" >&2
     done
@@ -1298,7 +1306,7 @@ if [ "$boot" -eq 1 ]; then
     # artifact this script can fix. Kept anyway: it removes a genuinely
     # redundant resize regardless of whether it's visually perceptible.
     tmux select-layout -t "$SESSION" "$LAYOUT" >/dev/null
-    tmux respawn-pane -k -t "$firstpane" "cd '$first' && exec $firstcmd"
+    tmux respawn-pane -k -t "$firstpane" "cd '$first' && exec $(with_kickoff "$firstcmd")"
     wait_pane_settled "$firstpane" 5 ||
         echo "saturday-cockpit: warning: $first's pane didn't settle within 5s, continuing anyway" >&2
 fi
