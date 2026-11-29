@@ -268,8 +268,11 @@ func TestCachedCallStructuredOutputs(t *testing.T) {
 	if _, ok := got["tool_choice"]; ok {
 		t.Error("request still sends tool_choice")
 	}
-	if th, _ := got["thinking"].(map[string]any); th["type"] != "between_tools" {
-		t.Errorf("thinking: got %v", got["thinking"])
+	if _, ok := got["thinking"]; ok {
+		t.Errorf("thinking sent: %v", got["thinking"])
+	}
+	if e := got["output_config"].(map[string]any)["effort"]; e != "low" {
+		t.Errorf("effort: got %v", e)
 	}
 	schema := got["output_config"].(map[string]any)["format"].(map[string]any)["schema"].(map[string]any)
 	if schema["additionalProperties"] != false {
