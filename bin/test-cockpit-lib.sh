@@ -98,6 +98,8 @@ same "with_kickoff: a named resume gets the prompt as its last argument" \
     "$(last_arg "$(with_kickoff 'claude --rc --resume 3f2a-9')")" "$COCKPIT_RESUME_PROMPT_DEFAULT"
 same "with_kickoff: the prompt is one argument" \
     "$(argc "$(with_kickoff 'claude --rc --resume 3f2a-9')")" "5"
+same "with_kickoff: non-ASCII survives dash under a C locale" \
+    "$(last_arg "$(LC_ALL=C COCKPIT_RESUME_PROMPT="café 'x'" with_kickoff 'claude --resume 3f2a-9')")" "café 'x'"
 same "with_kickoff: a fresh session gets no prompt" "$(with_kickoff 'claude --rc')" "claude --rc"
 same "with_kickoff: the --resume picker gets no prompt" "$(with_kickoff 'claude --resume')" "claude --resume"
 same "with_kickoff: an empty COCKPIT_RESUME_PROMPT resumes silently" \
@@ -138,6 +140,28 @@ same "taken_sids: only live slots hold a session" "$(taken_sids 1 3 | tr '\n' ' 
 same "taken_sids: no live slots, nothing taken" "$(taken_sids)" ""
 same "transcript_exists"            "$(transcript_exists "$work/a.b" sess-ab-dot && echo y)" "y"
 same "transcript_exists, gone"      "$(transcript_exists "$work/a.b" nope || echo n)" "n"
+# rotate_on_launch, against a copy of the lib beside a fake rotate tool that
+# records its argv, so neither the real tool nor a real transcript is used.
+rot="$fixture/rot"; mkdir -p "$rot"
+cp "$lib" "$rot/cockpit-lib.sh"
+printf '#!/bin/sh\nprintf "%%s " "$@" > "%s/argv"\n' "$rot" > "$rot/saturday-transcript-rotate"
+chmod +x "$rot/saturday-transcript-rotate"
+transcript "$work/plain" sess-big "$work/plain" 0
+big="$HOME/.claude/projects/$(claude_encode "$work/plain")/sess-big.jsonl"
+head -c $((2 << 20)) /dev/zero >> "$big"
+(
+    # shellcheck source=cockpit-lib.sh
+    source "$rot/cockpit-lib.sh"
+    same "rotate_on_launch: under the threshold, nothing" "$(COCKPIT_ROTATE_MB=3 rotate_on_launch "$work/plain" sess-big)" ""
+    same "rotate_on_launch: COCKPIT_ROTATE_MB=0, nothing" "$(COCKPIT_ROTATE_MB=0 rotate_on_launch "$work/plain" sess-big)" ""
+    same "rotate_on_launch: no transcript, nothing" "$(COCKPIT_ROTATE_MB=1 rotate_on_launch "$work/plain" nope)" ""
+    frag="$(COCKPIT_ROTATE_MB=1 rotate_on_launch "$work/plain" sess-big)"
+    touch -d "@$(( $(date +%s) - 200 ))" "$big"
+    sh -c "${frag}echo launched" > "$rot/out" 2>&1
+    same "rotate_on_launch: a quiet transcript is rotated, then the launch runs" \
+        "$(cat "$rot/argv")|$(tail -n1 "$rot/out")" "-min-mb 1 $big |launched"
+    exit "$fails"
+) || fails=$((fails + $?))
 same "dash/undash round trip"  "$(undash "$(dash '')")|$(undash "$(dash 'a	b')")" "|a b"
 
 if [ "$fails" -gt 0 ]; then

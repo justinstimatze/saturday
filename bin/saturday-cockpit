@@ -613,7 +613,7 @@ pane_detail() {
 # waits COCKPIT_RESTART_DELAY seconds (default 5) for the current turn to
 # finish first.
 restart_pane() {
-    local pane="$1" slot pid kind dir cmd sid res full
+    local pane="$1" slot pid kind dir cmd sid res full rotate=""
     # manifest_refresh (run by the caller) has tagged every slotted pane
     IFS=$'\t' read -r _ slot pid _ _ _ _ kind dir cmd sid <<< "$(pane_detail "$pane")"
     if [ "$slot" = "-" ] || [ "$kind" = "-" ] || [ "$kind" = strip ]; then
@@ -637,12 +637,12 @@ restart_pane() {
             echo "saturday-cockpit: no session to resume for $pane ($dir) — refusing to restart it as a fresh one" >&2
             return 1
         fi
-        # A restart of a running pane finds its session live and leaves it be;
-        # one whose process already died (an OOM kill) gets rotated here.
-        rotate_transcript "$dir" "$sid"
+        # The old process still holds the session, so a large transcript is
+        # rotated by the new launch line once that process is gone.
+        rotate="$(rotate_on_launch "$dir" "$sid")"
         run="$cmd --resume $sid"
     fi
-    full="cd '$dir' && exec $(with_kickoff "$run")"
+    full="cd '$dir' && { ${rotate}exec $(with_kickoff "$run"); }"
     tag_pane "$pane" "$kind" "$dir" "$run"
 
     if [ "$pane" = "${TMUX_PANE:-}" ]; then
@@ -656,10 +656,15 @@ restart_pane() {
         manifest_refresh
         setsid nohup bash "$script" > "$log" 2>&1 < /dev/null &
         echo "saturday-cockpit: this pane ($pane) restarts in ${COCKPIT_RESTART_DELAY:-5}s, resuming $sid. If it doesn't come back, see $log."
+        [ -n "$rotate" ] && echo "  Its transcript is over ${COCKPIT_ROTATE_MB:-200} MB, so it rotates that first: about 2 more minutes."
     else
         backend_respawn "$pane" "$full"
-        wait_pane_settled "$pane" 10 ||
-            echo "saturday-cockpit: warning: $pane didn't settle within 10s" >&2
+        if [ -n "$rotate" ]; then
+            echo "saturday-cockpit: $pane's transcript is over ${COCKPIT_ROTATE_MB:-200} MB; the pane rotates it once it has been quiet 2 minutes, then resumes."
+        else
+            wait_pane_settled "$pane" 10 ||
+                echo "saturday-cockpit: warning: $pane didn't settle within 10s" >&2
+        fi
         if backend_pane_dead "$pane"; then
             echo "saturday-cockpit: $pane died right after restart — its command was: $full" >&2
             return 1

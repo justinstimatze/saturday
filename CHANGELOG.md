@@ -40,6 +40,11 @@ git tags. v0.4.0 is the first tag and covers everything since V0.3.1
   memory. The new `saturday-transcript-rotate` does the cut and refuses a
   session that is live in any process or was written in the last two
   minutes. `COCKPIT_ROTATE_MB` sets the threshold; 0 turns it off.
+- `restart` of a pane whose transcript is over the threshold now rotates it
+  too. The old process still holds the session when `restart` runs, so the
+  respawned pane waits until the transcript has gone unwritten for two
+  minutes, rotates it, then resumes. A pane under the threshold restarts as
+  fast as before.
 - `saturday-transcript-rotate -sweep` rotates every top-level transcript
   under `~/.claude/projects` of 200 MB or more that no process holds and
   nobody has written for a day (`-min-mb`, `-idle`), so a session resumed
