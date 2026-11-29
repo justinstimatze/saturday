@@ -141,7 +141,9 @@
 #                                   # mark the panes that need you on their
 #                                   # border and print them ("?11 ●5 *3"):
 #                                   # ? dialog, ● stopped at the prompt,
-#                                   # * frozen, x dead. The status line runs
+#                                   # * frozen, x dead, m unread dispatch
+#                                   # mail and no watch armed to wake for
+#                                   # it. The status line runs
 #                                   # it on its own every status-interval;
 #                                   # COCKPIT_ATTENTION=0 at launch or add
 #                                   # leaves the status line alone. Reads
@@ -796,7 +798,8 @@ cockpit_status() {
 
 # pane_attention prints the mark for a pane that needs the user, or nothing:
 # ? a dialog (permission prompt, picker), ● claude stopped at its prompt,
-# * frozen (a memory protector paused its cgroup), x dead. Activity comes
+# * frozen (a memory protector paused its cgroup), x dead; cockpit_attention
+# adds m for unread dispatch mail with no watch armed. Activity comes
 # from gantline, which reads the pane's screen; Claude's own session record
 # says busy for panes sitting at an empty prompt, so it can't serve here.
 # Without gantline only frozen and dead are marked.
@@ -817,13 +820,24 @@ pane_attention() {
 # status line ("●5 ?11"). The cockpit's status-right runs it every
 # status-interval; it takes about 50 ms a pane.
 cockpit_attention() {
-    local pane slot pid dead kind mark out=()
+    local pane slot pid dead kind mark details ds out=()
+    local -A mail=()
+    details="$(backend_pane_details | sort -t$'\t' -k2,2n)"
+    # Unread dispatch mail with no watch to wake for it adds "m". Needs
+    # MCP Dispatch's dispatch-status, on PATH or in COCKPIT_DISPATCH_STATUS.
+    ds="${COCKPIT_DISPATCH_STATUS:-$(command -v dispatch-status 2>/dev/null || true)}"
+    if [ -n "$ds" ] && [ -x "$ds" ]; then
+        local pids=() n
+        mapfile -t pids < <(awk -F'\t' '{print $3}' <<< "$details")
+        while read -r pid n; do mail[$pid]="$n"; done < <("$ds" 2>/dev/null | deaf_mail_panes "${pids[@]}")
+    fi
     while IFS=$'\t' read -r pane slot pid dead _ _ _ kind _; do
         [ "$slot" = "-" ] && continue
         mark="$(pane_attention "$pane" "$pid" "$dead" "$kind")"
+        [ -n "${mail[$pid]:-}" ] && mark+="m"
         tmux set-option -p -t "$pane" @cockpit_attn "$mark" 2>/dev/null
         [ -n "$mark" ] && out+=("$mark$slot")
-    done < <(backend_pane_details | sort -t$'\t' -k2,2n)
+    done <<< "$details"
     printf '%s\n' "${out[*]}"
 }
 

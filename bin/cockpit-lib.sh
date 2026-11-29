@@ -223,6 +223,38 @@ pane_frozen() {
     grep -qx 'frozen 1' "$cg$path/cgroup.events" 2>/dev/null
 }
 
+# parent_pid prints pid's parent, read after the ")" that closes the comm
+# field in /proc/<pid>/stat, since a comm may contain spaces.
+parent_pid() {
+    local s
+    s="$(cat "${COCKPIT_PROC_ROOT:-/proc}/$1/stat" 2>/dev/null)" || return 1
+    s="${s##*) }"
+    read -r _ s _ <<< "$s"
+    printf '%s\n' "$s"
+}
+
+# deaf_mail_panes reads `dispatch-status` (MCP Dispatch's relay snapshot) on
+# stdin and prints "<pane pid> <unread>" for each agent that has unread mail
+# and no message watch armed: mail nothing will wake it for. An agent's pid
+# there is its dispatch server's, a child of the claude process a cockpit
+# pane execs, so each is walked up (a few levels at most) until it reaches
+# one of the pane pids given as arguments.
+deaf_mail_panes() {
+    local -A panes=() line
+    local p pid n
+    for p in "$@"; do panes[$p]=1; done
+    while IFS= read -r line; do
+        [[ "$line" =~ \(pid\ ([0-9]+)\)\ +unread:([0-9]+)\ +NOT\ LISTENING ]] || continue
+        pid="${BASH_REMATCH[1]}"; n="${BASH_REMATCH[2]}"
+        [ "$n" -gt 0 ] || continue
+        for _ in 1 2 3 4 5 6; do
+            if [ -n "${panes[$pid]:-}" ]; then printf '%s %s\n' "$pid" "$n"; break; fi
+            pid="$(parent_pid "$pid")" || break
+            [ "$pid" -gt 1 ] 2>/dev/null || break
+        done
+    done
+}
+
 # ---- pane manifest ----------------------------------------------------------
 #
 # One row per slotted pane, so a cockpit can be restored, restarted or
