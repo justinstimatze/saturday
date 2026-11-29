@@ -90,6 +90,21 @@ same "strip_resume drops --resume-last" "$(strip_resume 'claude --resume-last')"
 same "resume_id finds the id" "$(resume_id 'claude --resume 3f2a-9 --rc')" "3f2a-9"
 same "resume_id, bare --resume" "$(resume_id 'claude --resume --rc')" ""
 
+# with_kickoff's output is run by `sh -c "cd <dir> && exec $cmd"`, so check
+# what sh hands claude, not the string: the prompt must land as one argument.
+last_arg() { sh -c "set -- $1; eval \"printf '%s' \\\"\\\${\$#}\\\"\""; }
+argc() { sh -c "set -- $1; printf '%s' \$#"; }
+same "with_kickoff: a named resume gets the prompt as its last argument" \
+    "$(last_arg "$(with_kickoff 'claude --rc --resume 3f2a-9')")" "$COCKPIT_RESUME_PROMPT_DEFAULT"
+same "with_kickoff: the prompt is one argument" \
+    "$(argc "$(with_kickoff 'claude --rc --resume 3f2a-9')")" "5"
+same "with_kickoff: a fresh session gets no prompt" "$(with_kickoff 'claude --rc')" "claude --rc"
+same "with_kickoff: the --resume picker gets no prompt" "$(with_kickoff 'claude --resume')" "claude --resume"
+same "with_kickoff: an empty COCKPIT_RESUME_PROMPT resumes silently" \
+    "$(COCKPIT_RESUME_PROMPT='' with_kickoff 'claude --resume 3f2a-9')" "claude --resume 3f2a-9"
+same "with_kickoff: a custom prompt with quotes survives the shell" \
+    "$(last_arg "$(COCKPIT_RESUME_PROMPT="it's \"back\" \$HOME" with_kickoff 'claude --resume 3f2a-9')")" "it's \"back\" \$HOME"
+
 start="\"cd '/home/u/src/example.org' && exec claude --model m --resume 396903b6\""
 same "start_cmd_dir"                "$(start_cmd_dir "$start")" "/home/u/src/example.org"
 same "start_cmd_cmd"                "$(start_cmd_cmd "$start")" "claude --model m --resume 396903b6"

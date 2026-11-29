@@ -8,6 +8,12 @@ git tags. v0.4.0 is the first tag and covers everything since V0.3.1
 
 ### saturday-cockpit
 
+- A session resumed by id (`--resume`, a bare `--resume` restore, or
+  `restart`) now starts on a kick-off message instead of an empty prompt.
+  It says the old process's background tasks, Monitor watches and message
+  waits (dispatch-wait) are gone, and asks the session to re-arm them and
+  carry on. Before this, a resumed session sat idle until someone typed.
+  `COCKPIT_RESUME_PROMPT` replaces the text; empty turns it off.
 - Before a resume, a transcript of 200 MB or more is archived whole
   (zstd, under the project's `archive/`) and cut to what the resume reads:
   everything from the last compaction on, plus the newest title, name and
