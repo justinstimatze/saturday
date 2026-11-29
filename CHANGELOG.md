@@ -8,6 +8,19 @@ git tags. v0.4.0 is the first tag and covers everything since V0.3.1
 
 ### saturday-cockpit
 
+- `stop <slot|name|%pane>` stops that one pane and drops its manifest row.
+  Before, `stop` ignored any argument and killed the whole cockpit. More than
+  one argument is a usage error; it refuses the pane it runs in, a pellicle
+  pane (its strip has no link back) and the last pane.
+- `add --resume <name>` on a slot whose claude exited or dropped to a shell
+  respawns that pane in place on the session it last held. Before, that
+  session counted as taken by its own dead pane, so the resume opened a new
+  slot on an older transcript. Launch notes now show the transcript's date.
+- The manifest keeps a dead pane's last session id instead of falling back
+  to the id it was launched with (none, for a fresh launch).
+- A dead pane's empty working directory no longer shifts the other columns
+  of the pane listing, which had hidden its title and kind.
+
 - A session resumed by id (`--resume`, a bare `--resume` restore, or
   `restart`) now starts on a kick-off message instead of an empty prompt.
   It says the old process's background tasks, Monitor watches and message
