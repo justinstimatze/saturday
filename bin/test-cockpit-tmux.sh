@@ -26,7 +26,7 @@ fake="$fixture/fakeclaude"
 printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> %q\nexec sleep 600\n' "$fixture/launches" > "$fake"
 chmod +x "$fake"
 
-jup="$fixture/work/jupiter"
+jup="$fixture/work/alpha"
 mkdir -p "$jup"
 proj="$HOME/.claude/projects/$(printf '%s' "$jup" | tr -c 'A-Za-z0-9-' '-')"
 mkdir -p "$proj"
@@ -39,7 +39,7 @@ printf '{"type":"user","cwd":"%s","sessionId":"sess-newer"}\n' "$jup" > "$proj/s
 
 manifest="$XDG_STATE_HOME/saturday-cockpit/cc-test.tsv"
 
-# build: slot 1 a watch pane, slot 2 Jupiter's claude pane, exited (dead)
+# build: slot 1 a watch pane, slot 2 Alpha's claude pane, exited (dead)
 build() {
     tmux kill-server 2>/dev/null
     tmux new-session -d -s cc-test -x 200 -y 50 -c "$fixture" "sleep 600"
@@ -51,7 +51,7 @@ build() {
     tmux set-option -p -t "$p1" @cockpit_dir "$fixture"
     tmux set-option -p -t "$p1" @cockpit_cmd "sleep 600"
     tmux set-option -p -t "$p2" @cockpit_slot 2
-    tmux set-option -p -t "$p2" @cockpit_title Jupiter
+    tmux set-option -p -t "$p2" @cockpit_title Alpha
     tmux set-option -p -t "$p2" @cockpit_kind claude
     tmux set-option -p -t "$p2" @cockpit_dir "$jup"
     tmux set-option -p -t "$p2" @cockpit_cmd "$fake"
@@ -60,7 +60,7 @@ build() {
         sleep 0.1
     done
     mkdir -p "$(dirname "$manifest")"
-    printf '1\twatch\t%s\t-\t-\tsleep 600\t-\n2\tclaude\t%s\tJupiter\t-\t%s\tsess-own\n' \
+    printf '1\twatch\t%s\t-\t-\tsleep 600\t-\n2\tclaude\t%s\tAlpha\t-\t%s\tsess-own\n' \
         "$fixture" "$jup" "$fake" > "$manifest"
     : > "$fixture/launches"
 }
@@ -93,7 +93,7 @@ same "  and kills only that pane" "$(panes)" "1"
 same "  and drops its manifest row" "$(awk -F'\t' '$1 == 2' "$manifest")" ""
 
 build
-CLAUDE_CMD="$fake" "$cockpit" add --resume Jupiter > "$fixture/add.out" 2>&1; rc=$?
+CLAUDE_CMD="$fake" "$cockpit" add --resume Alpha > "$fixture/add.out" 2>&1; rc=$?
 same "add --resume on a dead slot exits 0" "$rc" "0"
 same "  respawns in place instead of adding a pane" "$(panes)" "2"
 for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$fixture/launches" ] && break; sleep 0.1; done
