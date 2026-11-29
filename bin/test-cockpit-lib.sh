@@ -133,6 +133,9 @@ same "manifest_row_for_dir skips a watch pane in the same dir" "$(manifest_row_f
 touch -d '2001-01-01' "$(manifest_path)"
 printf '1\tclaude\t/w/a\t-\t-\tclaude\ts1\n2\twatch\t/w/a\tlogs\t-\ttail -f x\t-\n' | manifest_write
 same "unchanged manifest isn't rewritten" "$(date -r "$(manifest_path)" +%Y)" "2001"
+printf '1\tclaude\t/w/a\t-\t-\tclaude\ts1\n2\tclaude\t/w/j\t-\t-\tclaude\ts2\n3\twatch\t/w/a\t-\t-\ttail\t-\n' | manifest_write
+same "taken_sids: only live slots hold a session" "$(taken_sids 1 3 | tr '\n' ' ')" "s1 "
+same "taken_sids: no live slots, nothing taken" "$(taken_sids)" ""
 same "transcript_exists"            "$(transcript_exists "$work/a.b" sess-ab-dot && echo y)" "y"
 same "transcript_exists, gone"      "$(transcript_exists "$work/a.b" nope || echo n)" "n"
 same "dash/undash round trip"  "$(undash "$(dash '')")|$(undash "$(dash 'a	b')")" "|a b"

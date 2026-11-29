@@ -233,6 +233,12 @@ transcript_exists() {
     [ -f "$HOME/.claude/projects/$(encode_project_dir "$1")/$2.jsonl" ]
 }
 
+# transcript_mtime <abs-dir> <session-id>: when that transcript was last
+# written, for a launch note, so a months-old pick is visible.
+transcript_mtime() {
+    date -r "$HOME/.claude/projects/$(encode_project_dir "$1")/$2.jsonl" '+%Y-%m-%d %H:%M' 2>/dev/null || echo unknown
+}
+
 # rotate_transcript <abs-dir> <session-id>: before a resume, archive a
 # transcript of COCKPIT_ROTATE_MB or more (default 200; 0 turns it off) whole
 # and cut the live copy to what the resume reads, from the last compaction on.
@@ -253,6 +259,14 @@ rotate_transcript() {
     }
     echo "saturday-cockpit: $2's transcript is over ${mb} MB; archiving and rotating it before the resume" >&2
     "$bin" -min-mb "$mb" "$f" >&2 || true
+}
+
+# taken_sids <live-slot>... prints the session id of every manifest row
+# whose slot is in the list: sessions a live pane holds, which a resume must
+# not open a second pane on. A dead or shell pane's row is left out, so the
+# session it last held stays free for that slot to resume.
+taken_sids() {
+    manifest_rows | awk -F'\t' -v live=" $* " '$7 != "-" && index(live, " " $1 " ") { print $7 }'
 }
 
 # manifest_names lists every name a row answers to, for error messages.
