@@ -391,6 +391,7 @@ plan_launches() {
             if [ -n "$rsid" ] && transcript_exists "$abs" "$rsid" &&
                 [[ " ${taken[*]} " != *" $rsid "* ]]; then
                 taken+=("$rsid")
+                rotate_transcript "$abs" "$rsid"
                 LAUNCH_CMDS+=("$base --resume $rsid")
                 LAUNCH_NOTES+=("resume $rsid (this pane's last session)")
                 continue
@@ -398,6 +399,7 @@ plan_launches() {
             if res="$(resolve_last_session "$abs" "${taken[@]}" "${reserved[@]}")"; then
                 sid="${res%%$'\t'*}"
                 taken+=("$sid")
+                rotate_transcript "$abs" "$sid"
                 LAUNCH_CMDS+=("$base --resume $sid")
                 LAUNCH_NOTES+=("resume $sid (newest in dir, last written ${res#*$'\t'})")
                 continue
@@ -574,6 +576,9 @@ restart_pane() {
             echo "saturday-cockpit: no session to resume for $pane ($dir) — refusing to restart it as a fresh one" >&2
             return 1
         fi
+        # A restart of a running pane finds its session live and leaves it be;
+        # one whose process already died (an OOM kill) gets rotated here.
+        rotate_transcript "$dir" "$sid"
         run="$cmd --resume $sid"
     fi
     full="cd '$dir' && exec $run"

@@ -24,6 +24,7 @@ build:
 	@cd sync              && go build $(LDFLAGS) -o ../$(BINDIR)/saturday-sync .
 	@cd saturday-backend  && go build $(LDFLAGS) -o ../$(BINDIR)/saturday-backend .
 	@cd saturday-voice    && go build $(LDFLAGS) -o ../$(BINDIR)/saturday-voice .
+	@cd transcript-rotate && go build $(LDFLAGS) -o ../$(BINDIR)/saturday-transcript-rotate .
 	@echo "built $(VERSION) → $(BINDIR)/"
 
 install:
@@ -35,6 +36,7 @@ install:
 	@cd sync              && go build $(LDFLAGS) -o $(GOBIN)/saturday-sync .
 	@cd saturday-backend  && go build $(LDFLAGS) -o $(GOBIN)/saturday-backend .
 	@cd saturday-voice    && go build $(LDFLAGS) -o $(GOBIN)/saturday-voice .
+	@cd transcript-rotate && go build $(LDFLAGS) -o $(GOBIN)/saturday-transcript-rotate .
 	@echo "installed $(VERSION) → $(GOBIN)/"
 
 test:
