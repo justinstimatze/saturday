@@ -54,12 +54,22 @@ func FormatCandidates(cands []State) string {
 // keyed even though FormatCandidates strips those fields from the prompt
 // — this is preserved from pre-lift code, see commit history if surprised.
 func RunRoute(apiKey, cacheDir, utterance string, cands []State) (map[string]any, error) {
+	return RunRouteWith(apiKey, cacheDir, RouterModel, utterance, cands)
+}
+
+// RunRouteWith is RunRoute on a chosen model, for evals that compare router
+// models. As with RunExpandWith, a non-default model is part of the cache key.
+func RunRouteWith(apiKey, cacheDir, model, utterance string, cands []State) (map[string]any, error) {
 	candText := FormatCandidates(cands)
 	userText := fmt.Sprintf("utterance:\n%s\n\n%s", utterance, candText)
 	candKey, _ := json.Marshal(cands)
 	// V0.2.8: bumped prefix because RouterSystem now describes session_arc
 	// as a routing signal. Old "route-baseline" entries were generated
 	// against an arc-unaware prompt and could mislead replays.
-	cid := CacheKey("route-baseline-arc-v1", utterance, string(candKey))
-	return CachedCall(apiKey, RouterModel, RouterSystem, userText, RouterTool, cacheDir, cid)
+	prefix := "route-baseline-arc-v1"
+	if model != RouterModel {
+		prefix += "@" + model
+	}
+	cid := CacheKey(prefix, utterance, string(candKey))
+	return CachedCall(apiKey, model, RouterSystem, userText, RouterTool, cacheDir, cid)
 }

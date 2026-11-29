@@ -79,6 +79,13 @@ var noForcedTool = map[string]bool{
 	"claude-fable-5-2":  true,
 }
 
+// thinksByDefault lists models that keep forced tool use but think unless
+// told not to. A forced tool call can't run with thinking on, and these
+// calls were written for thinking-free models, so CachedCall turns it off.
+var thinksByDefault = map[string]bool{
+	"claude-haiku-5-5": true,
+}
+
 // structuredSchema copies a tool's input schema into the subset structured
 // outputs accept: every object gets additionalProperties false, and numeric
 // bounds (minimum, maximum and the exclusive forms), which the API rejects
@@ -277,6 +284,8 @@ func CachedCall(apiKey, model, system, userText string, tool Tool, cacheDir, cid
 	structured := noForcedTool[model]
 	if structured {
 		structuredRequest(&req, tool)
+	} else if thinksByDefault[model] {
+		req.Thinking = map[string]any{"type": "disabled"}
 	}
 	body, _ := json.Marshal(req)
 	httpReq, err := http.NewRequestWithContext(context.Background(), "POST", apiURL, bytes.NewReader(body))

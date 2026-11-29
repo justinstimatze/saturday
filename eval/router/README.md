@@ -41,6 +41,16 @@ The two misses:
 - *"what do you mean it's missing, it's at internal/parser/parse.go"* —
   picked a parser-touching distractor instead of ground truth. Confidence 0.95.
 
+Rerun 2026-11-29 with `--model`, same corpus, 4 candidates, seed 42:
+
+| router | accuracy | misses (confidence) |
+|---|---|---|
+| `claude-haiku-4-5` | 26/30 | "add tests for that" (0.72), "lookup the docs" (0.40), "reading a Banks novel…" (0.25), "1, 3, 4" (0.60) |
+| `claude-haiku-5-5`, thinking off | 29/30 | "hey what'd we ship last week" (0.40) |
+
+Latency was not measured. Haiku 5.5 thinks by default, so `CachedCall` turns
+thinking off for it to keep the forced tool call.
+
 The 0.95-on-wrong is the dangerous mode for silent routing. **A spoken
 mediator gate at the routing step catches it**: mayor proposes the target
 out loud, the user has ~1s to interrupt, and silent inject only fires

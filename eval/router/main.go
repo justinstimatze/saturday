@@ -159,6 +159,7 @@ func main() {
 	out := flag.String("out", defaultOut, "output CSV path")
 	envPath := flag.String("env", defaultEnv, ".env file with ANTHROPIC_API_KEY")
 	cacheDir := flag.String("cache", defaultCache, "directory for cached LLM responses")
+	model := flag.String("model", llm.RouterModel, "router model under test")
 	flag.Parse()
 
 	llm.LoadDotEnv(*envPath)
@@ -217,7 +218,7 @@ func main() {
 		}
 
 		fmt.Fprintf(os.Stderr, "[%2d/%d] %-40s ", i+1, len(samples), oneLine(head(s.Utterance, 38)))
-		res, err := llm.RunRoute(apiKey, *cacheDir, s.Utterance, cands)
+		res, err := llm.RunRouteWith(apiKey, *cacheDir, *model, s.Utterance, cands)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "ERR: %v\n", err)
 			results = append(results, row{
@@ -293,7 +294,7 @@ func main() {
 	if n > 0 {
 		acc = float64(correct) / float64(n) * 100
 	}
-	fmt.Printf("\n=== summary (%d samples, router=%s, candidates=%d) ===\n", n, llm.RouterModel, *candidates)
+	fmt.Printf("\n=== summary (%d samples, router=%s, candidates=%d) ===\n", n, *model, *candidates)
 	fmt.Printf("  correct:   %3d  %5.1f%%\n", correct, acc)
 	fmt.Printf("  wrong:     %3d  %5.1f%%\n", wrong, 100-acc)
 	fmt.Printf("\n  accuracy:  %d/%d = %.0f%%   (target >=80%%)\n", correct, n, acc)
