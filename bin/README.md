@@ -119,6 +119,7 @@ spread across separate terminals.
 saturday-cockpit ~/Documents/lucida ~/Documents/saturday ~/src/groupchat
 saturday-cockpit add <dir> [<dir> ...]   # add pane(s) to a running cockpit
 saturday-cockpit stop                    # kill the cockpit window/session
+saturday-cockpit stop <slot|name|%pane>  # stop one pane, drop its manifest row
 saturday-cockpit status                  # list panes (pane_id, pid, cwd)
 ```
 

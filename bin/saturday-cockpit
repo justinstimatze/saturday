@@ -121,7 +121,11 @@
 #                                   # a non-claude pane (log tail, live viz)
 #                                   # split in detached: focus never moves.
 #                                   # Gets a slot and a manifest row.
-#   saturday-cockpit stop          # kill the cockpit window/session
+#   saturday-cockpit stop [<slot>|<name>|<%pane>]
+#                                   # no argument: kill the cockpit session.
+#                                   # With one: kill just that pane and drop
+#                                   # its manifest row (not the pane this
+#                                   # runs in, a pellicle pane, or the last).
 #   saturday-cockpit status        # SLOT NAME STATE DIR SESSION PANE, by
 #                                   # slot (the Alt+N number, not tmux's
 #                                   # pane index). STATE: busy/idle/... from
@@ -312,6 +316,32 @@ add_pane() {
     LAST_PANE="$pane_id"
 }
 
+# live_claude_slots prints the slot of every pane running a Claude session
+# right now: not dead, and its process has a session record. A pane that
+# exited (dead) or dropped to a shell has no record.
+live_claude_slots() {
+    local pane slot pid dead _rest
+    while IFS=$'\t' read -r pane slot pid dead _rest; do
+        [ "$slot" = "-" ] && continue
+        [ "$dead" = 1 ] && continue
+        session_field "$pid" sessionId > /dev/null 2>&1 && printf '%s\n' "$slot"
+    done < <(backend_pane_details)
+    return 0
+}
+
+# idle_slot_pane <slot> prints the pane in that slot when it is a claude
+# pane with no live session (dead or a shell), so a resume can respawn it
+# in place instead of adding a second pane for the same project.
+idle_slot_pane() {
+    local pane slot kind
+    [[ " $(live_claude_slots | tr '\n' ' ') " == *" $1 "* ]] && return 1
+    pane="$(backend_pane_details | awk -F'\t' -v s="$1" '$2 == s { print $1; exit }')"
+    [ -n "$pane" ] || return 1
+    kind="$(pane_detail "$pane" | cut -f8)"
+    [ "$kind" = claude ] || return 1
+    printf '%s\n' "$pane"
+}
+
 # plan_launches resolves every argument before a single pane exists. An
 # argument is a dir, or the name of a pane in the manifest (status's NAME
 # column: title, Claude session name, or dir basename), so `--resume docs`
@@ -336,12 +366,13 @@ add_pane() {
 # label while holding an empty session. --allow-fresh ($allow_fresh) brings
 # the fallback back on purpose, for a dir that has never had a session.
 plan_launches() {
-    LAUNCH_DIRS=(); LAUNCH_CMDS=(); LAUNCH_TITLES=(); LAUNCH_NOTES=()
+    LAUNCH_DIRS=(); LAUNCH_CMDS=(); LAUNCH_TITLES=(); LAUNCH_NOTES=(); LAUNCH_SLOTS=()
     local d abs row slots slot res sid base title kind rtitle rname rcmd rsid k=-1
     local misses=() bad=0 taken=()
-    # sessions live panes hold (the manifest is live while a session runs)
+    # sessions live panes hold; a dead or shell pane's last one stays free
     if backend_has_session; then
-        mapfile -t taken < <(manifest_rows | awk -F'\t' '$7 != "-" { print $7 }')
+        # shellcheck disable=SC2046  # slot numbers, one word each
+        mapfile -t taken < <(taken_sids $(live_claude_slots))
     fi
     # a restore's own sessions are spoken for before any pane falls back
     local reserved=() rs
@@ -391,13 +422,14 @@ plan_launches() {
         fi
         LAUNCH_DIRS+=("$abs")
         LAUNCH_TITLES+=("$title")
+        LAUNCH_SLOTS+=("$slot")
         if [ "$resume" -eq 1 ]; then
             if [ -n "$rsid" ] && transcript_exists "$abs" "$rsid" &&
                 [[ " ${taken[*]} " != *" $rsid "* ]]; then
                 taken+=("$rsid")
                 rotate_transcript "$abs" "$rsid"
                 LAUNCH_CMDS+=("$base --resume $rsid")
-                LAUNCH_NOTES+=("resume $rsid (this pane's last session)")
+                LAUNCH_NOTES+=("resume $rsid (this pane's last session, last written $(transcript_mtime "$abs" "$rsid"))")
                 continue
             fi
             if res="$(resolve_last_session "$abs" "${taken[@]}" "${reserved[@]}")"; then
@@ -449,12 +481,12 @@ tag_pane() {
 # manifest_refresh rewrites the manifest (cockpit-lib.sh) as a snapshot of
 # the live slotted panes, from each pane's own tags. The session id and name
 # are refreshed from the pane's Claude Code session record when it has one;
-# a name with no live record is kept from that slot's previous row if it
-# was the same dir. A pane with no tags (started by a cockpit from before
+# with no live record, the name, and for a dead pane the session id, are
+# kept from that slot's previous row if it was the same dir. A pane with no tags (started by a cockpit from before
 # tagging) is adopted once, from its start command and session record, and
 # tagged, so it never needs guessing again.
 manifest_refresh() {
-    local pane slot pid dead start cwd title kind dir cmd sid name v prev
+    local pane slot pid dead start cwd title kind dir cmd sid name v prev live
     while IFS=$'\t' read -r pane slot pid dead start cwd title kind dir cmd sid; do
         [ "$slot" = "-" ] && continue
         [ "$kind" = strip ] && continue
@@ -473,18 +505,26 @@ manifest_refresh() {
             cmd="$(dash "$(strip_resume "$v")")"
             sid="$(dash "$(resume_id "$v")")"
         fi
-        name=-
+        name=-; live=0
         if [ "$pid" != "-" ]; then
-            if v="$(session_field "$pid" sessionId)" && [ -n "$v" ]; then sid="$v"; fi
+            if v="$(session_field "$pid" sessionId)" && [ -n "$v" ]; then sid="$v"; live=1; fi
             # only names someone chose (/rename), not generated ones
             if [ "$(session_field "$pid" nameSource)" = user ] &&
                 v="$(session_field "$pid" name)" && [ -n "$v" ]; then
                 name="$(dash "$v")"
             fi
         fi
-        if [ "$name" = "-" ] && prev="$(manifest_row_for_slot "$slot")" && [ -n "$prev" ] &&
+        if prev="$(manifest_row_for_slot "$slot")" && [ -n "$prev" ] &&
             [ "$(cut -f3 <<< "$prev")" = "$dir" ]; then
-            name="$(cut -f5 <<< "$prev")"
+            [ "$name" = "-" ] && name="$(cut -f5 <<< "$prev")"
+            # With no live record the pane's tag holds the session it was
+            # launched on, which may be older than the one it last ran (a
+            # fresh launch has none at all). A dead pane keeps the previous
+            # row's id; a live one without a record yet keeps its tag.
+            v="$(cut -f7 <<< "$prev")"
+            if [ "$live" -eq 0 ] && [ "$v" != "-" ] && { [ "$dead" = 1 ] || [ "$sid" = "-" ]; }; then
+                sid="$v"
+            fi
         fi
         printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$slot" "$kind" "$dir" "$title" "$name" "$cmd" "$sid"
     done < <(backend_pane_details) | manifest_write
@@ -865,6 +905,36 @@ apply_border_format() {
 
 case "${1:-}" in
     stop|down|kill)
+        if [ "$#" -gt 2 ]; then
+            echo "usage: saturday-cockpit stop [<slot> | <name> | <%pane>]   (no argument: the whole cockpit)" >&2
+            exit 2
+        fi
+        if [ "$#" -eq 2 ]; then
+            require_tmux_backend "stop <pane>"
+            if ! backend_has_session; then
+                echo "saturday-cockpit: no session running." >&2
+                exit 1
+            fi
+            manifest_refresh
+            pane="$(resolve_target "$2")" || exit 1
+            IFS=$'\t' read -r _ slot _ _ _ _ _ kind _ <<< "$(pane_detail "$pane")"
+            if [ "$pane" = "${TMUX_PANE:-}" ]; then
+                echo "saturday-cockpit: $pane is the pane this runs in — exit its session instead" >&2
+                exit 1
+            fi
+            if [ "$kind" = pellicle ]; then
+                echo "saturday-cockpit: slot $slot is a pellicle pane, whose render strip has no link back to it; not stopping it" >&2
+                exit 1
+            fi
+            if [ "$(backend_pane_count)" -le 1 ]; then
+                echo "saturday-cockpit: $pane is the cockpit's last pane — run 'saturday-cockpit stop' to end the cockpit" >&2
+                exit 1
+            fi
+            backend_kill_pane "$pane"
+            manifest_refresh
+            echo "saturday-cockpit: stopped slot $slot ($pane)."
+            exit 0
+        fi
         if backend_has_session; then
             # last look at the live panes (session ids, names) before
             # they're gone, so a later --resume can restore them
@@ -1006,12 +1076,23 @@ case "${1:-}" in
         fi
         manifest_refresh
         plan_launches "$@"
-        n="$#"; i=0
+        n="$#"; i=0; respawned=0
         for idx in "${!LAUNCH_DIRS[@]}"; do
             i=$((i + 1))
             d="${LAUNCH_DIRS[$idx]}"; dcmd="${LAUNCH_CMDS[$idx]}"
             dtitle="${title:-${LAUNCH_TITLES[$idx]}}"
-            if [ "$pellicle" -eq 1 ]; then
+            dslot="${LAUNCH_SLOTS[$idx]}"
+            # a named slot whose claude exited or dropped to a shell is
+            # resumed where it sits rather than given a second pane
+            if [ "$resume" -eq 1 ] && [ "$pellicle" -eq 0 ] && [ -n "$dslot" ] &&
+                dpane="$(idle_slot_pane "$dslot")"; then
+                tag_pane "$dpane" claude "$d" "$dcmd"
+                [ -n "$dtitle" ] && backend_set_title "$dpane" "$dtitle"
+                backend_respawn "$dpane" "cd '$d' && exec $(with_kickoff "$dcmd")"
+                LAST_PANE="$dpane"
+                respawned=$((respawned + 1))
+                LAUNCH_NOTES[idx]="${LAUNCH_NOTES[$idx]}, in slot $dslot's own pane ($dpane)"
+            elif [ "$pellicle" -eq 1 ]; then
                 add_pane_pellicle "$d" "$dcmd" "$dtitle"
             else
                 add_pane "$d" "$dcmd" "$dtitle"
@@ -1033,7 +1114,7 @@ case "${1:-}" in
         apply_border_format
         total="$(backend_pane_count)"
         manifest_refresh
-        echo "saturday-cockpit: added $# pane(s), $total total."
+        echo "saturday-cockpit: added $(( $# - respawned )) pane(s), respawned $respawned in place, $total total."
         print_launch_summary
         exit 0
         ;;

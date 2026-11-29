@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# test-cockpit-tmux.sh — end-to-end tests for saturday-cockpit's stop,
+# status and add --resume against a private tmux server (its own
+# TMUX_TMPDIR, so the real cc-cockpit is never touched). A fake claude
+# records its arguments and sleeps. Run via `make shell-check`, or directly.
+
+set -uo pipefail
+
+if ! command -v tmux >/dev/null; then
+    echo "skip (no tmux)"
+    exit 0
+fi
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+cockpit="$here/saturday-cockpit"
+fixture="$(cd "$(mktemp -d)" && pwd -P)"
+# a unix socket path must fit in 108 bytes, so the socket dir is short
+sock="$(mktemp -d /tmp/cockpit-test.XXXXXX)"
+export HOME="$fixture/home" XDG_STATE_HOME="$fixture/state" TMUX_TMPDIR="$sock"
+export COCKPIT=cc-test COCKPIT_RESUME_PROMPT=''
+unset TMUX TMUX_PANE
+mkdir -p "$TMUX_TMPDIR" "$HOME/.claude/projects"
+trap 'tmux kill-server 2>/dev/null; rm -rf "$fixture" "$sock"' EXIT
+
+fake="$fixture/fakeclaude"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> %q\nexec sleep 600\n' "$fixture/launches" > "$fake"
+chmod +x "$fake"
+
+jup="$fixture/work/jupiter"
+mkdir -p "$jup"
+proj="$HOME/.claude/projects/$(printf '%s' "$jup" | tr -c 'A-Za-z0-9-' '-')"
+mkdir -p "$proj"
+for s in sess-own:50 sess-old:5000; do
+    printf '{"type":"user","cwd":"%s","sessionId":"%s"}\n' "$jup" "${s%%:*}" > "$proj/${s%%:*}.jsonl"
+    touch -d "@$(( $(date +%s) - ${s#*:} ))" "$proj/${s%%:*}.jsonl"
+done
+# a newer transcript in the same dir that slot 2 never held
+printf '{"type":"user","cwd":"%s","sessionId":"sess-newer"}\n' "$jup" > "$proj/sess-newer.jsonl"
+
+manifest="$XDG_STATE_HOME/saturday-cockpit/cc-test.tsv"
+
+# build: slot 1 a watch pane, slot 2 Jupiter's claude pane, exited (dead)
+build() {
+    tmux kill-server 2>/dev/null
+    tmux new-session -d -s cc-test -x 200 -y 50 -c "$fixture" "sleep 600"
+    tmux set-option -t cc-test remain-on-exit on
+    p1="$(tmux list-panes -t cc-test -F '#{pane_id}')"
+    p2="$(tmux split-window -t cc-test -P -F '#{pane_id}' "true")"
+    tmux set-option -p -t "$p1" @cockpit_slot 1
+    tmux set-option -p -t "$p1" @cockpit_kind watch
+    tmux set-option -p -t "$p1" @cockpit_dir "$fixture"
+    tmux set-option -p -t "$p1" @cockpit_cmd "sleep 600"
+    tmux set-option -p -t "$p2" @cockpit_slot 2
+    tmux set-option -p -t "$p2" @cockpit_title Jupiter
+    tmux set-option -p -t "$p2" @cockpit_kind claude
+    tmux set-option -p -t "$p2" @cockpit_dir "$jup"
+    tmux set-option -p -t "$p2" @cockpit_cmd "$fake"
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        [ "$(tmux display-message -p -t "$p2" '#{pane_dead}')" = 1 ] && break
+        sleep 0.1
+    done
+    mkdir -p "$(dirname "$manifest")"
+    printf '1\twatch\t%s\t-\t-\tsleep 600\t-\n2\tclaude\t%s\tJupiter\t-\t%s\tsess-own\n' \
+        "$fixture" "$jup" "$fake" > "$manifest"
+    : > "$fixture/launches"
+}
+
+fails=0
+same() { # same <name> <got> <want>
+    if [ "$2" = "$3" ]; then
+        echo "ok   $1"
+    else
+        echo "FAIL $1: got '$2', want '$3'"
+        fails=$((fails + 1))
+    fi
+}
+panes() { tmux list-panes -s -t cc-test 2>/dev/null | wc -l; }
+
+build
+"$cockpit" status > /dev/null 2>&1
+same "status keeps a dead pane's last session id" "$(awk -F'\t' '$1 == 2 { print $7 }' "$manifest")" "sess-own"
+
+build
+"$cockpit" stop 1 2 > /dev/null 2>&1; rc=$?
+same "stop with two targets is a usage error" "$rc" "2"
+same "  and leaves the cockpit up" "$(tmux has-session -t cc-test 2>/dev/null && echo up)" "up"
+"$cockpit" stop 2 > /dev/null 2>&1; rc=$?
+same "stop <slot> exits 0" "$rc" "0"
+same "  and kills only that pane" "$(panes)" "1"
+same "  and drops its manifest row" "$(awk -F'\t' '$1 == 2' "$manifest")" ""
+
+build
+CLAUDE_CMD="$fake" "$cockpit" add --resume Jupiter > "$fixture/add.out" 2>&1; rc=$?
+same "add --resume on a dead slot exits 0" "$rc" "0"
+same "  respawns in place instead of adding a pane" "$(panes)" "2"
+for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$fixture/launches" ] && break; sleep 0.1; done
+same "  resuming the slot's own session" "$(cat "$fixture/launches")" "--resume sess-own"
+same "  in slot 2's pane" "$(tmux display-message -p -t "$p2" '#{pane_dead}')" "0"
+
+if [ "$fails" -gt 0 ]; then
+    cat "$fixture/add.out" 2>/dev/null
+    echo "$fails failure(s)"
+    exit 1
+fi
+echo "all passed"
