@@ -107,6 +107,14 @@ same "with_kickoff: an empty COCKPIT_RESUME_PROMPT resumes silently" \
 same "with_kickoff: a custom prompt with quotes survives the shell" \
     "$(last_arg "$(COCKPIT_RESUME_PROMPT="it's \"back\" \$HOME" with_kickoff 'claude --resume 3f2a-9')")" "it's \"back\" \$HOME"
 
+same "with_flags appends a new flag" "$(with_flags 'claude --rc' --dangerously-skip-permissions)" "claude --rc --dangerously-skip-permissions"
+same "with_flags replaces a flag and its value" "$(with_flags 'claude --model sonnet --rc' --model opus)" "claude --rc --model opus"
+same "with_flags replaces the --flag=value form" "$(with_flags 'claude --model=sonnet --rc' --model opus)" "claude --rc --model opus"
+same "with_flags doesn't duplicate a bare flag" "$(with_flags 'claude --rc' --rc)" "claude --rc"
+same "with_flags quotes a value with a space" \
+    "$(argc "$(with_flags 'claude --rc' --append-system-prompt 'be brief')")" "4"
+same "with_flags only appends to a command with quotes" \
+    "$(with_flags "claude --name 'a b'" --rc)" "claude --name 'a b' --rc"
 start="\"cd '/home/u/src/example.org' && exec claude --model m --resume 396903b6\""
 same "start_cmd_dir"                "$(start_cmd_dir "$start")" "/home/u/src/example.org"
 same "start_cmd_cmd"                "$(start_cmd_cmd "$start")" "claude --model m --resume 396903b6"

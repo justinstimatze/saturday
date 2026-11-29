@@ -101,7 +101,7 @@
 #                                   # session is. Single-dir only (one title
 #                                   # can't label a whole batch); add panes
 #                                   # one at a time to title each.
-#   saturday-cockpit restart [<slot>|<name>|<%pane>]
+#   saturday-cockpit restart [<slot>|<name>|<%pane>] [<claude flags>...]
 #                                   # respawn a pane's claude in place,
 #                                   # resuming the exact session it holds
 #                                   # (from ~/.claude/sessions/<pid>.json)
@@ -112,6 +112,11 @@
 #                                   # this pane, after COCKPIT_RESTART_DELAY
 #                                   # so the current turn can finish.
 #                                   # Background tasks don't survive it.
+#                                   # Flags after the target are merged into
+#                                   # the pane's command and kept for later
+#                                   # restarts; one it already has is
+#                                   # replaced, e.g. `restart 2 --model opus`
+#                                   # or `restart 2 --dangerously-skip-permissions`.
 #   saturday-cockpit wake [<slot>|<name>|<%pane>]
 #                                   # SIGCONT a pane suspended with ctrl+z.
 #                                   # claude says "run fg", but a cockpit
@@ -625,6 +630,14 @@ restart_pane() {
         echo "saturday-cockpit: don't know how $pane was launched (dir '$dir', cmd '$cmd')" >&2
         return 1
     fi
+    if [ "$#" -gt 1 ]; then
+        if [ "$kind" = watch ]; then
+            echo "saturday-cockpit: $pane is a watch pane; restart takes claude flags only for a claude pane" >&2
+            return 1
+        fi
+        cmd="$(with_flags "$cmd" "${@:2}")"
+        echo "saturday-cockpit: $pane now runs: $cmd"
+    fi
     local run="$cmd"
     if [ "$kind" != watch ]; then
         if [ "$pid" != "-" ] && res="$(session_field "$pid" sessionId)" && [ -n "$res" ]; then
@@ -986,14 +999,30 @@ case "${1:-}" in
             echo "saturday-cockpit: no session running." >&2
             exit 1
         fi
-        if [ "$#" -gt 1 ]; then
-            echo "usage: saturday-cockpit $sub [<slot> | <name> | <%pane>]   (default: the pane this runs in)" >&2
+        # The target is the first word unless it is a flag; restart takes
+        # claude flags after it (optionally after --), wake takes none.
+        target=""
+        if [ "$#" -gt 0 ] && [ "${1#-}" = "$1" ]; then target="$1"; shift; fi
+        [ "${1:-}" = "--" ] && shift
+        if [ "$sub" = wake ] && [ "$#" -gt 0 ]; then
+            echo "usage: saturday-cockpit wake [<slot> | <name> | <%pane>]   (default: the pane this runs in)" >&2
             exit 2
         fi
+        if [ "$#" -gt 0 ] && [ "${1#-}" = "$1" ]; then
+            echo "usage: saturday-cockpit restart [<slot> | <name> | <%pane>] [<claude flags>...]" >&2
+            exit 2
+        fi
+        for f in "$@"; do
+            case "$f" in
+                --resume|--resume=*|-r|--continue|-c)
+                    echo "saturday-cockpit: restart picks the session itself; drop $f" >&2
+                    exit 2 ;;
+            esac
+        done
         manifest_refresh
-        pane="$(resolve_target "${1:-}")" || exit 1
+        pane="$(resolve_target "$target")" || exit 1
         if [ "$sub" = restart ]; then
-            restart_pane "$pane" || exit 1
+            restart_pane "$pane" "$@" || exit 1
         else
             # ctrl+z in a cockpit pane: claude prints "Run `fg`", but the
             # pane has no shell to run it in. SIGCONT is what fg would send.
