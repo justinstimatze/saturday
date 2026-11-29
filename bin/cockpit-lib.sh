@@ -211,6 +211,18 @@ session_field() {
     printf '%s\n' "${v%\"}"
 }
 
+# pane_frozen succeeds when the cgroup holding pid is frozen. Memory
+# protectors such as pressured pause a pane by writing cgroup.freeze on its
+# scope; cgroup.events' "frozen 1" says the freeze has actually taken
+# effect. Any miss (no such pid, cgroup v1, unreadable file) is "not frozen".
+# COCKPIT_PROC_ROOT and COCKPIT_CGROUP_ROOT exist for the tests.
+pane_frozen() {
+    local proc="${COCKPIT_PROC_ROOT:-/proc}" cg="${COCKPIT_CGROUP_ROOT:-/sys/fs/cgroup}" path
+    path="$(sed -n 's/^0:://p' "$proc/$1/cgroup" 2>/dev/null)" || return 1
+    [ -n "$path" ] || return 1
+    grep -qx 'frozen 1' "$cg$path/cgroup.events" 2>/dev/null
+}
+
 # ---- pane manifest ----------------------------------------------------------
 #
 # One row per slotted pane, so a cockpit can be restored, restarted or

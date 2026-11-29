@@ -66,6 +66,12 @@ git tags. v0.4.0 is the first tag and covers everything since V0.3.1
   synthesis of all five phrases. The cache key covers the TTS URL, voice
   and phrase, so changing any of them re-synthesizes that clip.
 
+### saturday-cockpit (more)
+
+- `status` shows `frozen` for a pane whose cgroup is paused, as a memory
+  protector such as pressured does under pressure. It reads the scope's
+  `cgroup.events`, so it reports a freeze that has taken effect.
+
 ## v0.4.0 — 2026-09-29
 
 ### saturday-cockpit (new)
