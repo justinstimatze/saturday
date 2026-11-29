@@ -64,6 +64,10 @@ func main() {
 	if cacheBase := xdgCacheHome(); cacheBase != "" {
 		defaultCache = filepath.Join(cacheBase, "saturday", "llm")
 	}
+	defaultAckCache := ""
+	if cacheBase := xdgCacheHome(); cacheBase != "" {
+		defaultAckCache = filepath.Join(cacheBase, "saturday", "voice-acks")
+	}
 
 	port := flag.String("port", "8080", "HTTP port to listen on (serves the static client and the /ws audio endpoint)")
 	authToken := flag.String("auth-token", "", "required bearer token, passed by the client as ?token=... on the /ws connection (browsers can't set custom WebSocket headers) — this endpoint can act on a live coding session, so this is mandatory, not optional")
@@ -74,6 +78,7 @@ func main() {
 	watcherSock := flag.String("watcher-sock", "/tmp/saturday-watcher.sock", "watcher Unix socket path")
 	envPath := flag.String("env", defaultEnv, ".env file with ANTHROPIC_API_KEY")
 	cacheDir := flag.String("cache", defaultCache, "directory for cached LLM responses")
+	ackCache := flag.String("ack-cache", defaultAckCache, "directory for synthesized quick-ack clips, reused across restarts; empty re-synthesizes every start")
 	confThreshold := flag.Float64("conf-threshold", 0.5, "skip inject if router or expander confidence <= this; 0 disables")
 	askConf := flag.Float64("ask-conf", 0.7, "classifier conf threshold to route to ask-mode instead of inject-mode")
 	collisionWait := flag.Duration("collision-wait", 500*time.Millisecond, "JSONL must be size-stable for this long before injecting")
@@ -119,11 +124,13 @@ func main() {
 	// (moshi-server unreachable, cold-start too slow) just disables
 	// quick-acks — logged, not fatal, doesn't block the server from
 	// starting.
-	log.Printf("ack pool: synthesizing %d phrases (can take a while on a cold TTS container)...", len(ackPhrases))
-	acks, err := newAckPool(*ttsURL, *moshiAPIKey, moshiclient.TTSVoice(*voice), ttsDialTimeout)
+	log.Printf("ack pool: loading %d phrases (a cache miss synthesizes, which can take a while on a cold TTS container)...", len(ackPhrases))
+	acks, synthesized, err := newAckPool(*ttsURL, *moshiAPIKey, moshiclient.TTSVoice(*voice), ttsDialTimeout, *ackCache)
 	if err != nil {
 		log.Printf("ack pool: synthesis failed, disabling quick-acks: %v", err)
 		acks = nil
+	} else {
+		log.Printf("ack pool: ready, %d of %d from cache", len(ackPhrases)-synthesized, len(ackPhrases))
 	}
 
 	srv := &server{
