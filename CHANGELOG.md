@@ -74,7 +74,10 @@ git tags. v0.4.0 is the first tag and covers everything since V0.3.1
   status line runs that every `status-interval`. Activity comes from
   `gantline`, which reads the pane's screen, because Claude Code's session
   record says busy for a pane sitting at an empty prompt.
-  `COCKPIT_ATTENTION=0` leaves the status line alone.
+  `COCKPIT_ATTENTION=0` leaves the status line alone. An `m` is added for
+  a pane whose session has unread dispatch mail and no message watch
+  armed, so nothing will wake it for that mail. That needs MCP Dispatch's
+  `dispatch-status` on PATH (or `COCKPIT_DISPATCH_STATUS`).
 - `status` shows `frozen` for a pane whose cgroup is paused, as a memory
   protector such as pressured does under pressure. It reads the scope's
   `cgroup.events`, so it reports a freeze that has taken effect.

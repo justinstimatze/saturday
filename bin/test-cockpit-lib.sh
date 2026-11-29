@@ -177,6 +177,16 @@ pf() { COCKPIT_PROC_ROOT="$fz/proc" COCKPIT_CGROUP_ROOT="$fz/cg" pane_frozen "$1
 same "pane_frozen: frozen scope" "$(pf 77)" "yes"
 same "pane_frozen: thawed scope" "$(pf 78)" "no"
 same "pane_frozen: no such pid"  "$(pf 79)" "no"
+ds="$fixture/ds"; mkdir -p "$ds/proc/501" "$ds/proc/502" "$ds/proc/601" "$ds/proc/602"
+printf '501 (python3) S 502 x\n' > "$ds/proc/501/stat"; printf '502 (uv) S 900 x\n' > "$ds/proc/502/stat"
+printf '601 (python3) S 602 x\n' > "$ds/proc/601/stat"; printf '602 (tmux: server) S 1 x\n' > "$ds/proc/602/stat"
+status_out='live agents: 3
+  a-1  (pid 501)  unread:2  NOT LISTENING
+  b-2  (pid 601)  unread:1  NOT LISTENING
+  c-3  (pid 700)  unread:4'
+same "deaf_mail_panes: walks a deaf agent up to its pane" \
+    "$(COCKPIT_PROC_ROOT="$ds/proc" deaf_mail_panes 900 333 <<< "$status_out")" "900 2"
+same "parent_pid: a comm with a space" "$(COCKPIT_PROC_ROOT="$ds/proc" parent_pid 602)" "1"
 same "dash/undash round trip"  "$(undash "$(dash '')")|$(undash "$(dash 'a	b')")" "|a b"
 
 if [ "$fails" -gt 0 ]; then
