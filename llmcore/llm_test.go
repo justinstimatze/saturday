@@ -235,3 +235,51 @@ func TestCachedCallStreamingCancellation(t *testing.T) {
 		t.Error("cache file should not be written on a cancelled call")
 	}
 }
+
+// TestCachedCallStructuredOutputs: a model without forced tool use gets the
+// tool's schema through output_config.format (objects closed, numeric bounds
+// dropped, no tools or tool_choice), and the JSON text block is the result.
+func TestCachedCallStructuredOutputs(t *testing.T) {
+	var got map[string]any
+	withFakeAPI(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+			t.Fatal(err)
+		}
+		_, _ = w.Write([]byte(`{"content":[{"type":"text","text":"{\"text\":\"hi\",\"confidence\":0.9}"}]}`))
+	}))
+	tool := Tool{Name: "t", InputSchema: map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"text":       map[string]any{"type": "string"},
+			"confidence": map[string]any{"type": "number", "minimum": 0, "maximum": 1},
+		},
+		"required": []string{"text", "confidence"},
+	}}
+	out, err := CachedCall("k", "claude-sonnet-5-5", "sys", "u", tool, t.TempDir(), "cid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out["text"] != "hi" {
+		t.Errorf("result: got %v", out)
+	}
+	if _, ok := got["tools"]; ok {
+		t.Error("request still sends tools")
+	}
+	if _, ok := got["tool_choice"]; ok {
+		t.Error("request still sends tool_choice")
+	}
+	if th, _ := got["thinking"].(map[string]any); th["type"] != "between_tools" {
+		t.Errorf("thinking: got %v", got["thinking"])
+	}
+	schema := got["output_config"].(map[string]any)["format"].(map[string]any)["schema"].(map[string]any)
+	if schema["additionalProperties"] != false {
+		t.Error("schema object not closed")
+	}
+	conf := schema["properties"].(map[string]any)["confidence"].(map[string]any)
+	if _, ok := conf["minimum"]; ok {
+		t.Error("numeric bound not dropped")
+	}
+	if tool.InputSchema["properties"].(map[string]any)["confidence"].(map[string]any)["minimum"] != 0 {
+		t.Error("caller's schema was modified")
+	}
+}

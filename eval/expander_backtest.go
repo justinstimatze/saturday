@@ -37,6 +37,10 @@ import (
 
 const judgeModel = "claude-sonnet-4-6"
 
+// expanderModel is the model under test, set by --expander-model. The judge
+// stays fixed so scores compare across expander models.
+var expanderModel = llm.ExpanderModel
+
 // --- Event types ---
 
 type Event struct {
@@ -432,7 +436,7 @@ var judgeTool = llm.Tool{
 }
 
 func runExpand(apiKey, cacheDir string, s Sample) (map[string]any, error) {
-	return llm.RunExpand(apiKey, cacheDir, s.Utterance, s.State)
+	return llm.RunExpandWith(apiKey, cacheDir, expanderModel, s.Utterance, s.State)
 }
 
 func runJudge(apiKey, cacheDir string, s Sample, exp map[string]any) (map[string]any, error) {
@@ -477,6 +481,9 @@ func main() {
 	cacheDir := flag.String("cache", defaultCache, "directory for cached LLM responses")
 	corpusPath := flag.String("corpus", defaultCorpus, "frozen corpus path (loaded if exists)")
 	refresh := flag.Bool("refresh", false, "resample fresh and overwrite corpus.json")
+	ablate := flag.Bool("ablate", false, "drop each expander-prompt block in turn and grade every variant (see ablate.go)")
+	workers := flag.Int("workers", 4, "concurrent samples per variant in --ablate mode")
+	flag.StringVar(&expanderModel, "expander-model", llm.ExpanderModel, "expander model under test (the judge stays "+judgeModel+")")
 	flag.Parse()
 
 	llm.LoadDotEnv(*envPath)
@@ -496,6 +503,11 @@ func main() {
 		os.Exit(1)
 	}
 	fmt.Fprintf(os.Stderr, "got %d samples\n\n", len(samples))
+
+	if *ablate {
+		runAblation(apiKey, *cacheDir, samples, *workers, *out+".ablate.txt")
+		return
+	}
 
 	type row struct {
 		project, utterance, action, expansion, expanderRationale, grade, judgeRationale string
@@ -584,7 +596,7 @@ func main() {
 		}
 	}
 	sort.Slice(ranked, func(i, j int) bool { return ranked[i].v > ranked[j].v })
-	fmt.Printf("\n=== summary (%d samples, expander=%s, judge=%s) ===\n", n, llm.ExpanderModel, judgeModel)
+	fmt.Printf("\n=== summary (%d samples, expander=%s, judge=%s) ===\n", n, expanderModel, judgeModel)
 	for _, kv := range ranked {
 		fmt.Printf("  %-25s %3d  %5.1f%%\n", kv.k, kv.v, float64(kv.v)/float64(n)*100)
 	}

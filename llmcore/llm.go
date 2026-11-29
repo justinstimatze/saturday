@@ -63,6 +63,75 @@ type APIRequest struct {
 	Messages   []APIMessage   `json:"messages"`
 	Tools      []Tool         `json:"tools,omitempty"`
 	ToolChoice map[string]any `json:"tool_choice,omitempty"`
+	// OutputConfig and Thinking are set only for models without forced
+	// tool use; see noForcedTool.
+	OutputConfig map[string]any `json:"output_config,omitempty"`
+	Thinking     map[string]any `json:"thinking,omitempty"`
+}
+
+// noForcedTool lists models that reject tool_choice {type: tool} with a 400.
+// CachedCall asks them for the same schema through output_config.format
+// instead, which constrains the reply to schema-valid JSON in a text block.
+var noForcedTool = map[string]bool{
+	"claude-sonnet-5-5": true,
+	"claude-opus-5-5":   true,
+	"claude-fable-5-1":  true,
+	"claude-fable-5-2":  true,
+}
+
+// structuredSchema copies a tool's input schema into the subset structured
+// outputs accept: every object gets additionalProperties false, and numeric
+// bounds (minimum, maximum and the exclusive forms), which the API rejects
+// on number fields, are dropped. Callers that rely on a bound must check it
+// on the reply themselves.
+func structuredSchema(in map[string]any) map[string]any {
+	out := make(map[string]any, len(in)+1)
+	for k, v := range in {
+		switch k {
+		case "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum":
+			continue
+		}
+		switch t := v.(type) {
+		case map[string]any:
+			if k == "properties" {
+				props := make(map[string]any, len(t))
+				for name, p := range t {
+					if pm, ok := p.(map[string]any); ok {
+						props[name] = structuredSchema(pm)
+					} else {
+						props[name] = p
+					}
+				}
+				out[k] = props
+			} else {
+				out[k] = structuredSchema(t)
+			}
+		default:
+			out[k] = v
+		}
+	}
+	if out["type"] == "object" {
+		out["additionalProperties"] = false
+	}
+	return out
+}
+
+// structuredRequest turns req's forced tool call into an output_config.format
+// request on the same schema. Structured outputs require additionalProperties
+// false on the object, so the schema is copied and that is set. Sonnet 5.5
+// also gets thinking off (between_tools), matching the thinking-free calls
+// these tools were written for; the other models here can't turn it off.
+func structuredRequest(req *APIRequest, tool Tool) {
+	schema := structuredSchema(tool.InputSchema)
+	req.Tools, req.ToolChoice = nil, nil
+	req.OutputConfig = map[string]any{"format": map[string]any{"type": "json_schema", "schema": schema}}
+	if req.Model == "claude-sonnet-5-5" {
+		req.Thinking = map[string]any{"type": "between_tools"}
+	}
+	// These models write longer replies; at 1024 a Sonnet 5.5 expansion
+	// stopped at max_tokens mid-JSON. The model is in their cache keys
+	// already, so the larger cap can't shadow an older entry.
+	req.MaxTokens = 4096
 }
 
 // SystemBlock is one entry in the API's typed system array. The array
@@ -205,6 +274,10 @@ func CachedCall(apiKey, model, system, userText string, tool Tool, cacheDir, cid
 			"name": tool.Name,
 		},
 	}
+	structured := noForcedTool[model]
+	if structured {
+		structuredRequest(&req, tool)
+	}
 	body, _ := json.Marshal(req)
 	httpReq, err := http.NewRequestWithContext(context.Background(), "POST", apiURL, bytes.NewReader(body))
 	if err != nil {
@@ -234,15 +307,25 @@ func CachedCall(apiKey, model, system, userText string, tool Tool, cacheDir, cid
 		return nil, fmt.Errorf("api error: %s — %s", ar.Error.Type, ar.Error.Message)
 	}
 	for _, b := range ar.Content {
-		if b.Type == "tool_use" {
-			var out map[string]any
-			if err := json.Unmarshal(b.Input, &out); err != nil {
-				return nil, err
-			}
-			pretty, _ := json.MarshalIndent(out, "", "  ")
-			_ = os.WriteFile(cachePath, pretty, 0o600)
-			return out, nil
+		var raw []byte
+		switch {
+		case !structured && b.Type == "tool_use":
+			raw = b.Input
+		case structured && b.Type == "text":
+			raw = []byte(b.Text)
+		default:
+			continue
 		}
+		var out map[string]any
+		if err := json.Unmarshal(raw, &out); err != nil {
+			return nil, err
+		}
+		pretty, _ := json.MarshalIndent(out, "", "  ")
+		_ = os.WriteFile(cachePath, pretty, 0o600)
+		return out, nil
+	}
+	if structured {
+		return nil, fmt.Errorf("no text block in structured response: %s", string(respBody))
 	}
 	return nil, errors.New("no tool_use block in response")
 }

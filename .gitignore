@@ -53,3 +53,6 @@ results.csv
 .DS_Store
 .idea/
 .vscode/
+
+# Spell mining output (contains real prompt text).
+/eval/spells/out/
