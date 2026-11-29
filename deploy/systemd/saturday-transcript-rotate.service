@@ -1,0 +1,13 @@
+[Unit]
+Description=Rotate large, idle Claude Code session transcripts (saturday-transcript-rotate -sweep)
+Documentation=file://%h/Documents/saturday/transcript-rotate/main.go
+
+[Service]
+Type=oneshot
+# zstd lives in /usr/bin; the binary comes from `make install` (GOPATH/bin).
+Environment=PATH=%h/go/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/go/bin/saturday-transcript-rotate -sweep
+# It reads gigabytes and compresses them: stay out of the way of interactive work.
+Nice=19
+CPUSchedulingPolicy=idle
+IOSchedulingClass=idle

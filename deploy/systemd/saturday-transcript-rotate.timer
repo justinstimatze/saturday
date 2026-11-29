@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily sweep of large, idle Claude Code session transcripts
+
+[Timer]
+OnCalendar=*-*-* 04:30:00
+RandomizedDelaySec=30min
+# Run at the next login if the machine was off at 04:30.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

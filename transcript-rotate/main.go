@@ -10,9 +10,15 @@
 // Usage:
 //
 //	saturday-transcript-rotate [-min-mb N] [-dry-run] <session.jsonl>
+//	saturday-transcript-rotate -sweep [-min-mb N] [-idle D] [-dry-run]
 //
-// Exit 0: rotated, or nothing to do (under -min-mb, no boundary, or too little before it). Exit 1: refused or
-// failed, with the live file untouched.
+// The first form rotates one transcript, as the cockpit does before a resume. Exit 0: rotated, or nothing to do
+// (under -min-mb, no boundary, or too little before it). Exit 1: refused or failed, with the live file untouched.
+//
+// -sweep walks every project under ~/.claude/projects and rotates each top-level transcript of -min-mb (default
+// 200) or more that no process holds and nobody has written for -idle (default 24h), so a session resumed with
+// a plain `claude --resume`, outside the cockpit, is small too. A live or recently written session is skipped,
+// not an error. Exit 1 only when a rotation failed.
 package main
 
 import (
@@ -44,12 +50,25 @@ var keepLast = map[string]bool{
 
 var boundaryMarker = []byte(`"subtype":"compact_boundary"`)
 
-// quietFor is how long the transcript must have gone unwritten. A live session can sit idle far longer, so
-// this only backs up the process check in liveSession.
-const quietFor = 2 * time.Minute
+// minQuiet is the shortest the transcript must have gone unwritten. A live session can sit idle far longer, so
+// this only backs up the process check in liveSession; a sweep, which nobody is waiting on, asks for far more.
+const minQuiet = 2 * time.Minute
+
+// errBusy marks a refusal because the session is, or may be, in use: a sweep skips it rather than failing.
+var errBusy = errors.New("in use")
+
+// opts are one rotation's settings.
+type opts struct {
+	minBytes int64
+	quiet    time.Duration
+	dry      bool
+	home     string
+}
 
 func main() {
-	minMB := flag.Int("min-mb", 0, "do nothing unless the transcript is at least this many MB")
+	minMB := flag.Int("min-mb", -1, "do nothing unless the transcript is at least this many MB (default 0, or 200 with -sweep)")
+	idle := flag.Duration("idle", 24*time.Hour, "with -sweep: skip a transcript written more recently than this")
+	sweepAll := flag.Bool("sweep", false, "rotate every large, idle transcript under ~/.claude/projects")
 	dry := flag.Bool("dry-run", false, "report what would be kept, change nothing")
 	showVersion := flag.Bool("version", false, "print the version")
 	flag.Parse()
@@ -57,11 +76,28 @@ func main() {
 		fmt.Println(version)
 		return
 	}
+	o := opts{quiet: minQuiet, dry: *dry, home: os.Getenv("HOME")}
+	if *sweepAll {
+		if flag.NArg() != 0 {
+			fmt.Fprintln(os.Stderr, "usage: saturday-transcript-rotate -sweep [-min-mb N] [-idle D] [-dry-run]")
+			os.Exit(2)
+		}
+		o.minBytes = 200 << 20
+		if *minMB >= 0 {
+			o.minBytes = int64(*minMB) << 20
+		}
+		o.quiet = max(*idle, minQuiet)
+		if failed := sweep(filepath.Join(o.home, ".claude", "projects"), o, os.Stdout); failed > 0 {
+			os.Exit(1)
+		}
+		return
+	}
 	if flag.NArg() != 1 {
 		fmt.Fprintln(os.Stderr, "usage: saturday-transcript-rotate [-min-mb N] [-dry-run] <session.jsonl>")
 		os.Exit(2)
 	}
-	msg, err := rotate(flag.Arg(0), int64(*minMB)<<20, *dry, os.Getenv("HOME"))
+	o.minBytes = int64(max(*minMB, 0)) << 20
+	msg, err := rotate(flag.Arg(0), o)
 	if msg != "" {
 		fmt.Println(msg)
 	}
@@ -78,7 +114,7 @@ type plan struct {
 	head     [][]byte
 }
 
-func rotate(path string, minBytes int64, dry bool, home string) (string, error) {
+func rotate(path string, o opts) (string, error) {
 	path, err := filepath.Abs(path)
 	if err != nil {
 		return "", err
@@ -87,15 +123,19 @@ func rotate(path string, minBytes int64, dry bool, home string) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	if st.Size() < minBytes {
+	if st.Size() < o.minBytes {
 		return "", nil
 	}
 	sid := strings.TrimSuffix(filepath.Base(path), ".jsonl")
-	if pid, ok := liveSession(home, sid); ok {
-		return "", fmt.Errorf("session %s is live in process %d; not rotating it", sid, pid)
+	if age := time.Since(st.ModTime()); age < o.quiet {
+		return "", fmt.Errorf("%w: %s was written %s ago", errBusy, filepath.Base(path), age.Round(time.Second))
 	}
-	if age := time.Since(st.ModTime()); age < quietFor {
-		return "", fmt.Errorf("%s was written %s ago; not rotating a transcript that may still be in use", path, age.Round(time.Second))
+	pid, live, err := liveSession(o.home, sid)
+	if err != nil {
+		return "", err
+	}
+	if live {
+		return "", fmt.Errorf("%w: session %s is live in process %d", errBusy, sid, pid)
 	}
 
 	p, err := scan(path)
@@ -114,7 +154,7 @@ func rotate(path string, minBytes int64, dry bool, home string) (string, error) 
 		return "", nil // it would not even halve the file
 	}
 	summary := fmt.Sprintf("%s: %.1f MB, keeping %.1f MB", filepath.Base(path), mb(p.size), mb(keep))
-	if dry {
+	if o.dry {
 		return summary + " (dry run)", nil
 	}
 	if _, err := exec.LookPath("zstd"); err != nil {
@@ -252,10 +292,13 @@ func writeTrimmed(path string, p plan, st os.FileInfo) error {
 	return os.Rename(tmp, path)
 }
 
-// liveSession reports a running Claude Code process holding the session, from its per-process record
-// (~/.claude/sessions/<pid>.json, undocumented, deleted when the process exits).
-func liveSession(home, sid string) (int, bool) {
+// liveSession reports a running Claude Code process holding the session. It reads Claude Code's per-process
+// records (~/.claude/sessions/<pid>.json), which are undocumented and deleted when the process exits. If records
+// exist but none of them names a session any more, the format has moved on and every session's liveness is
+// unknown, so that is an error rather than "not live".
+func liveSession(home, sid string) (int, bool, error) {
 	files, _ := filepath.Glob(filepath.Join(home, ".claude", "sessions", "*.json"))
+	readable := 0
 	for _, f := range files {
 		pid, err := strconv.Atoi(strings.TrimSuffix(filepath.Base(f), ".json"))
 		if err != nil {
@@ -268,14 +311,50 @@ func liveSession(home, sid string) (int, bool) {
 		var rec struct {
 			SessionID string `json:"sessionId"`
 		}
-		if json.Unmarshal(b, &rec) != nil || rec.SessionID != sid {
+		if json.Unmarshal(b, &rec) != nil || rec.SessionID == "" {
 			continue
 		}
-		if syscall.Kill(pid, 0) == nil || errors.Is(syscall.Kill(pid, 0), syscall.EPERM) {
-			return pid, true
+		readable++
+		if rec.SessionID == sid && alive(pid) {
+			return pid, true, nil
 		}
 	}
-	return 0, false
+	if len(files) > 0 && readable == 0 {
+		return 0, false, fmt.Errorf("none of the %d records in ~/.claude/sessions names a sessionId; Claude Code's format changed, so no session's liveness can be read and nothing is rotated", len(files))
+	}
+	return 0, false, nil
+}
+
+func alive(pid int) bool {
+	err := syscall.Kill(pid, 0)
+	return err == nil || errors.Is(err, syscall.EPERM)
+}
+
+// sweep rotates every top-level transcript under projects that rotate accepts, printing one line per transcript
+// it rotated, skipped as busy, or failed on. It returns the number of failures.
+func sweep(projects string, o opts, w io.Writer) int {
+	files, _ := filepath.Glob(filepath.Join(projects, "*", "*.jsonl"))
+	var rotated, busy, failed int
+	for _, f := range files {
+		st, err := os.Stat(f)
+		if err != nil || !st.Mode().IsRegular() || st.Size() < o.minBytes {
+			continue
+		}
+		msg, err := rotate(f, o)
+		switch {
+		case errors.Is(err, errBusy):
+			busy++
+			fmt.Fprintf(w, "skip %s/%s: %v\n", filepath.Base(filepath.Dir(f)), filepath.Base(f), err)
+		case err != nil:
+			failed++
+			fmt.Fprintf(w, "FAIL %s/%s: %v\n", filepath.Base(filepath.Dir(f)), filepath.Base(f), err)
+		case msg != "":
+			rotated++
+			fmt.Fprintf(w, "rotated %s\n", msg)
+		}
+	}
+	fmt.Fprintf(w, "sweep: %d rotated, %d skipped as in use, %d failed\n", rotated, busy, failed)
+	return failed
 }
 
 func mb(n int64) float64 { return float64(n) / (1 << 20) }

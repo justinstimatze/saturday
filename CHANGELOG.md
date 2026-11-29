@@ -16,6 +16,13 @@ git tags. v0.4.0 is the first tag and covers everything since V0.3.1
   memory. The new `saturday-transcript-rotate` does the cut and refuses a
   session that is live in any process or was written in the last two
   minutes. `COCKPIT_ROTATE_MB` sets the threshold; 0 turns it off.
+- `saturday-transcript-rotate -sweep` rotates every top-level transcript
+  under `~/.claude/projects` of 200 MB or more that no process holds and
+  nobody has written for a day (`-min-mb`, `-idle`), so a session resumed
+  with a plain `claude --resume` is small too. `make install-timer` installs
+  it with a daily user timer (deploy/systemd/). It refuses every rotation
+  when Claude Code's per-process records stop naming a session, since then no
+  session's liveness can be read.
 
 ## v0.4.0 — 2026-09-29
 
