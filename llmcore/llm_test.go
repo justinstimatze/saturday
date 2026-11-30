@@ -236,16 +236,17 @@ func TestCachedCallStreamingCancellation(t *testing.T) {
 	}
 }
 
-// TestCachedCallStructuredOutputs: a model without forced tool use gets the
-// tool's schema through output_config.format (objects closed, numeric bounds
-// dropped, no tools or tool_choice), and the JSON text block is the result.
-func TestCachedCallStructuredOutputs(t *testing.T) {
+// TestCachedCallAutoTool: a model without forced tool use keeps the tool,
+// made strict on the structured-outputs schema subset (objects closed,
+// numeric bounds dropped), with tool_choice auto, thinking at effort low, and
+// the system prompt asking for one call. The tool_use input is the result.
+func TestCachedCallAutoTool(t *testing.T) {
 	var got map[string]any
 	withFakeAPI(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
 			t.Fatal(err)
 		}
-		_, _ = w.Write([]byte(`{"content":[{"type":"text","text":"{\"text\":\"hi\",\"confidence\":0.9}"}]}`))
+		_, _ = w.Write([]byte(`{"stop_reason":"tool_use","content":[{"type":"thinking","thinking":""},{"type":"tool_use","name":"t","input":{"text":"hi","confidence":0.9}}]}`))
 	}))
 	tool := Tool{Name: "t", InputSchema: map[string]any{
 		"type": "object",
@@ -262,19 +263,28 @@ func TestCachedCallStructuredOutputs(t *testing.T) {
 	if out["text"] != "hi" {
 		t.Errorf("result: got %v", out)
 	}
-	if _, ok := got["tools"]; ok {
-		t.Error("request still sends tools")
-	}
-	if _, ok := got["tool_choice"]; ok {
-		t.Error("request still sends tool_choice")
+	if tc := got["tool_choice"].(map[string]any)["type"]; tc != "auto" {
+		t.Errorf("tool_choice: got %v", tc)
 	}
 	if _, ok := got["thinking"]; ok {
 		t.Errorf("thinking sent: %v", got["thinking"])
 	}
-	if e := got["output_config"].(map[string]any)["effort"]; e != "low" {
-		t.Errorf("effort: got %v", e)
+	oc := got["output_config"].(map[string]any)
+	if oc["effort"] != "low" {
+		t.Errorf("effort: got %v", oc["effort"])
 	}
-	schema := got["output_config"].(map[string]any)["format"].(map[string]any)["schema"].(map[string]any)
+	if _, ok := oc["format"]; ok {
+		t.Error("request still sends output_config.format")
+	}
+	sys := got["system"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(sys, "calling the t tool") {
+		t.Errorf("system prompt lacks the call instruction: %q", sys)
+	}
+	sent := got["tools"].([]any)[0].(map[string]any)
+	if sent["strict"] != true {
+		t.Error("tool not strict")
+	}
+	schema := sent["input_schema"].(map[string]any)
 	if schema["additionalProperties"] != false {
 		t.Error("schema object not closed")
 	}
@@ -284,6 +294,22 @@ func TestCachedCallStructuredOutputs(t *testing.T) {
 	}
 	if tool.InputSchema["properties"].(map[string]any)["confidence"].(map[string]any)["minimum"] != 0 {
 		t.Error("caller's schema was modified")
+	}
+}
+
+// TestCachedCallAutoToolNoCall: with tool_choice auto the model can answer
+// in text; that is an error, never a cached result.
+func TestCachedCallAutoToolNoCall(t *testing.T) {
+	withFakeAPI(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"stop_reason":"end_turn","content":[{"type":"text","text":"sure"}]}`))
+	}))
+	dir := t.TempDir()
+	tool := Tool{Name: "t", InputSchema: map[string]any{"type": "object"}}
+	if _, err := CachedCall("k", "claude-sonnet-5-5", "sys", "u", tool, dir, "cid"); err == nil {
+		t.Fatal("want an error when no tool_use comes back")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "cid.json")); err == nil {
+		t.Error("a failed call was cached")
 	}
 }
 
