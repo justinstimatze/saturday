@@ -38,11 +38,11 @@ const (
 	// 5.5 (thinking off) scored 29/30 on the router eval against Haiku 4.5's
 	// 26-27, at half the latency (eval/router/README.md).
 	RouterModel = "claude-haiku-5-5"
-	// ExpanderModel — V0.2.7: upgraded to Sonnet. The hotphrase ("would you
-	// kindly") is an explicit user opt-in to the expand path, so the user
-	// has already accepted the latency tax; trade ms for fewer over-cautious
-	// asks/declines. Phase 3 summarizer stays on Haiku via SummarizerModel.
-	ExpanderModel   = "claude-sonnet-4-6"
+	// ExpanderModel — runs on the "would you kindly" hotphrase, an explicit
+	// opt-in where the user has accepted some latency for fewer wrong
+	// injections. Sonnet 5.5 with the expand-v4 prompt scored 26, 23 and
+	// 25/30 on the expander backtest, against Sonnet 4.6's 24/30 on v3.
+	ExpanderModel   = "claude-sonnet-5-5"
 	SummarizerModel = "claude-haiku-5-5"
 
 	// legacyHaiku and legacyExpander are the models each cache-key prefix
@@ -88,8 +88,10 @@ type APIRequest struct {
 }
 
 // noForcedTool lists models that reject tool_choice {type: tool} with a 400.
-// CachedCall asks them for the same schema through output_config.format
-// instead, which constrains the reply to schema-valid JSON in a text block.
+// CachedCall sends them the tool as strict with tool_choice auto (see
+// autoToolRequest). output_config.format was tried first: Sonnet 5.5 kept
+// writing "\n" inside the last string field until max_tokens on 6-8 of 30
+// expander calls, and the auto tool call had none in 30.
 var noForcedTool = map[string]bool{
 	"claude-sonnet-5-5": true,
 	"claude-opus-5-5":   true,
@@ -104,8 +106,8 @@ var thinksByDefault = map[string]bool{
 	"claude-haiku-5-5": true,
 }
 
-// structuredSchema copies a tool's input schema into the subset structured
-// outputs accept: every object gets additionalProperties false, and numeric
+// structuredSchema copies a tool's input schema into the subset strict tools
+// and structured outputs accept: every object gets additionalProperties false, and numeric
 // bounds (minimum, maximum and the exclusive forms), which the API rejects
 // on number fields, are dropped. Callers that rely on a bound must check it
 // on the reply themselves.
@@ -141,23 +143,18 @@ func structuredSchema(in map[string]any) map[string]any {
 	return out
 }
 
-// structuredRequest turns req's forced tool call into an output_config.format
-// request on the same schema. Structured outputs require additionalProperties
-// false on the object, so the schema is copied and that is set. Sonnet 5.5
-// keeps its default adaptive thinking at effort low (see below).
-func structuredRequest(req *APIRequest, tool Tool) {
-	schema := structuredSchema(tool.InputSchema)
-	req.Tools, req.ToolChoice = nil, nil
-	req.OutputConfig = map[string]any{"format": map[string]any{"type": "json_schema", "schema": schema}}
-	if req.Model == "claude-sonnet-5-5" {
-		// With thinking off, Sonnet 5.5 looped on "(.)" inside a string
-		// field until max_tokens on 9 of 30 expander calls. Low-effort
-		// adaptive thinking is the default thinking mode with less of it.
-		req.OutputConfig["effort"] = "low"
-	}
-	// These models write longer replies; at 1024 a Sonnet 5.5 expansion
-	// stopped at max_tokens mid-JSON. The model is in their cache keys
-	// already, so the larger cap can't shadow an older entry.
+// autoToolRequest keeps req's tool for models that reject a forced
+// tool_choice: the tool is strict (schema-checked input), tool_choice is
+// auto, and the system prompt asks for exactly one call. Adaptive thinking
+// stays on at effort low. CachedCall errors if no tool_use comes back.
+func autoToolRequest(req *APIRequest, tool Tool) {
+	t := tool
+	t.InputSchema = structuredSchema(tool.InputSchema)
+	t.Strict = true
+	req.Tools = []Tool{t}
+	req.ToolChoice = map[string]any{"type": "auto"}
+	req.OutputConfig = map[string]any{"effort": "low"}
+	req.System[0].Text += "\n\nAnswer only by calling the " + tool.Name + " tool, exactly once, with no text before or after it."
 	req.MaxTokens = 4096
 }
 
@@ -191,6 +188,7 @@ type Tool struct {
 	Name        string         `json:"name"`
 	Description string         `json:"description"`
 	InputSchema map[string]any `json:"input_schema"`
+	Strict      bool           `json:"strict,omitempty"`
 }
 
 type apiResponse struct {
@@ -200,6 +198,10 @@ type apiResponse struct {
 		Name  string          `json:"name,omitempty"`
 		Input json.RawMessage `json:"input,omitempty"`
 	} `json:"content"`
+	StopReason string `json:"stop_reason"`
+	Usage      struct {
+		OutputTokens int `json:"output_tokens"`
+	} `json:"usage"`
 	Error *struct {
 		Type    string `json:"type"`
 		Message string `json:"message"`
@@ -301,9 +303,9 @@ func CachedCall(apiKey, model, system, userText string, tool Tool, cacheDir, cid
 			"name": tool.Name,
 		},
 	}
-	structured := noForcedTool[model]
-	if structured {
-		structuredRequest(&req, tool)
+	structured := false
+	if noForcedTool[model] {
+		autoToolRequest(&req, tool)
 	} else if thinksByDefault[model] {
 		req.Thinking = map[string]any{"type": "disabled"}
 	}
@@ -347,7 +349,7 @@ func CachedCall(apiKey, model, system, userText string, tool Tool, cacheDir, cid
 		}
 		var out map[string]any
 		if err := json.Unmarshal(raw, &out); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w (stop_reason=%s, output_tokens=%d)", err, ar.StopReason, ar.Usage.OutputTokens)
 		}
 		pretty, _ := json.MarshalIndent(out, "", "  ")
 		_ = os.WriteFile(cachePath, pretty, 0o600)
