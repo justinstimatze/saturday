@@ -71,7 +71,7 @@ notes below settled that). Two paragraphs, pasted together as one block:
 
 > When I mention one of my Claude Code sessions by name along with
 > something I want it to do, always write a note to the "Saturday
-> notebook" folder in my private  Google Drive — every
+> notebook" folder in my private Google Drive — every
 > time, don't skip it, don't wait to be asked twice. The note should say
 > plainly what I asked for, naming the session explicitly and describing
 > the request in full — not a shortened version, since nothing else will
