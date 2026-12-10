@@ -670,10 +670,19 @@ restart_pane() {
             echo "saturday-cockpit: no session to resume for $pane ($dir) — refusing to restart it as a fresh one" >&2
             return 1
         fi
-        # The old process still holds the session, so a large transcript is
-        # rotated by the new launch line once that process is gone.
-        rotate="$(rotate_on_launch "$dir" "$sid")"
-        run="$cmd --resume $sid"
+        # Claude Code writes no transcript until the first message, so a
+        # session that never got one can't be resumed (`--resume` exits with
+        # "No conversation found"). It holds nothing, so start it fresh.
+        if [ ! -e "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/$(encode_project_dir "$dir")/$sid.jsonl" ]; then
+            echo "saturday-cockpit: $pane's session $sid has no transcript yet (no messages); restarting it fresh"
+            run="$cmd"
+            sid=""
+        else
+            # The old process still holds the session, so a large transcript is
+            # rotated by the new launch line once that process is gone.
+            rotate="$(rotate_on_launch "$dir" "$sid")"
+            run="$cmd --resume $sid"
+        fi
     fi
     full="cd '$dir' && { ${rotate}exec $(with_kickoff "$run"); }"
     tag_pane "$pane" "$kind" "$dir" "$run"
@@ -688,7 +697,7 @@ restart_pane() {
             "${COCKPIT_RESTART_DELAY:-5}" "$pane" "$full" > "$script"
         manifest_refresh
         setsid nohup bash "$script" > "$log" 2>&1 < /dev/null &
-        echo "saturday-cockpit: this pane ($pane) restarts in ${COCKPIT_RESTART_DELAY:-5}s, resuming $sid. If it doesn't come back, see $log."
+        echo "saturday-cockpit: this pane ($pane) restarts in ${COCKPIT_RESTART_DELAY:-5}s${sid:+, resuming $sid}. If it doesn't come back, see $log."
         [ -n "$rotate" ] && echo "  Its transcript is over ${COCKPIT_ROTATE_MB:-200} MB, so it rotates that first: about 2 more minutes."
     else
         backend_respawn "$pane" "$full"
@@ -705,7 +714,7 @@ restart_pane() {
         manifest_refresh
         echo "saturday-cockpit: restarted slot $slot ($pane)${sid:+, resuming $sid}."
     fi
-    if [ "$kind" != watch ]; then
+    if [ "$kind" != watch ] && [ -n "$sid" ]; then
         if [ -n "${COCKPIT_RESUME_PROMPT-$COCKPIT_RESUME_PROMPT_DEFAULT}" ]; then
             echo "  Its first message asks it to re-arm the background tasks and watches the old process held."
         else
