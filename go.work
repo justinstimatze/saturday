@@ -7,7 +7,6 @@ use (
 	./llmcore
 	./moshiclient
 	./orchestrator
-	./saturday-backend
 	./saturday-hook
 	./saturday-mayor
 	./saturday-stage

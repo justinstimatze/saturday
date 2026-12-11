@@ -7,14 +7,12 @@ Helper executables for the Saturday voice loop.
 Two commands, in this order:
 
 ```bash
-export DRIVE_FOLDER_ID=<your Drive folder id>   # once per shell — see saturday-backend/README.md
-saturday-stack                                   # watcher, mayor, audio, stage, backend — headless legs + panes
+saturday-stack                                   # watcher, mayor, audio, stage — headless legs + panes
 saturday-cockpit ~/Documents/spar ~/Documents/whatever   # your project panes, whichever you want open today
 ```
 
 `saturday-stack` first: it brings up everything that has to already be
-running before a session is useful (watcher, `saturday-stage`, the
-Drive-relay backend). `saturday-cockpit` second, for whichever project
+running before a session is useful (watcher, `saturday-stage`). `saturday-cockpit` second, for whichever project
 panes you actually want today — deliberately a separate step rather than
 a fixed list, since that list changes daily. Re-run either command any
 time; both attach to what's already running instead of duplicating it.
@@ -90,8 +88,7 @@ respawn-pane` to restart a single pane; `tmux kill-session -t
 saturday-stack` to start fresh.
 
 Also runs headless (no pane): `saturday-watcher`, `saturday-stage`
-(window choreography), and `saturday-backend` (phone-voice Drive relay —
-see `saturday-backend/README.md`).
+(window choreography).
 
 **Env overrides:**
 
@@ -100,8 +97,6 @@ see `saturday-backend/README.md`).
 | `SATURDAY_DIR`          | `$HOME/Documents/saturday`            | repo root containing `saturday-audio/`           |
 | `SOCK`                  | `/tmp/saturday-audio.sock`            | mayor↔audio Unix socket                          |
 | `AUDIO_VENV`            | `$SATURDAY_DIR/saturday-audio/.venv`  | venv with faster-whisper, kokoro-onnx, etc.      |
-| `DRIVE_FOLDER_ID`       | *(required)*                          | Drive folder Claude's voice-mode connector writes notes to |
-| `BACKEND_POLL_INTERVAL` | `5s`                                   | how often `saturday-backend` polls Drive         |
 
 The script sanity-checks before constructing the session: aborts with a
 helpful message if `saturday-watcher` / `saturday-mayor` aren't on

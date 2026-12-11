@@ -152,7 +152,7 @@ cd saturday
 sudo apt install libportaudio2 tmux jq
 
 # Go binaries: saturday-mayor, saturday-watcher, saturday-hook,
-# saturday-stage, saturday-thinking, saturday-sync, saturday-backend,
+# saturday-stage, saturday-thinking, saturday-sync,
 # saturday-voice. Installs to $(go env GOPATH)/bin.
 make install
 
@@ -194,9 +194,6 @@ First run downloads STT/TTS models on demand (~330 MB total: Whisper
 Two legs are optional, off by default, and each needs its own one-time
 setup — skip both for the core mic-to-tmux-pane loop:
 
-- **Phone voice mode** (`saturday-backend`) relays voice notes from a
-  Google Drive folder. Needs a one-time Google Cloud OAuth grant — see
-  [`saturday-backend/README.md`](saturday-backend/README.md).
 - **Rented-GPU voice mode** (`saturday-voice`) talks to a `moshi-server`
   STT/TTS pod (Runpod, Modal, etc.) instead of the local Whisper/Kokoro
   sidecar. See [`saturday-voice/README.md`](saturday-voice/README.md).

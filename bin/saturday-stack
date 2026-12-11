@@ -15,15 +15,6 @@
 #                 saturday-audio/.venv
 #   SOCK          default /tmp/saturday-audio.sock — mayor↔audio Unix socket
 #   AUDIO_VENV    default $SATURDAY_DIR/saturday-audio/.venv
-#   DRIVE_FOLDER_ID       optional — the Drive folder Claude's voice-mode
-#                         connector writes notes to (saturday-backend's
-#                         phone-voice relay leg; see saturday-backend/README.md
-#                         for the one-time Google Cloud / --drive-login setup).
-#                         Unset skips the backend leg with a log line, same
-#                         as SATURDAY_VOICE_STT_URL below — it's an
-#                         experimental away-from-mic path, not something
-#                         most users of this repo configure.
-#   BACKEND_POLL_INTERVAL default 5s — how often saturday-backend polls Drive
 
 set -euo pipefail
 
@@ -49,21 +40,8 @@ STAGE_SOCK="${STAGE_SOCK:-/tmp/saturday-stage.sock}"
 STAGE_LOG="$XDG_STATE_HOME_RESOLVED/saturday/stage.log"
 STAGE_PIDFILE="${TMPDIR:-/tmp}/saturday-stack-stage.pid"
 
-# Headless backend, same shape as watcher/stage — Drive-relay poller for
-# phone voice mode (SATURDAY-VOICE-NATIVE.md §2). No sane default for
-# DRIVE_FOLDER_ID — it's the user's own private Drive folder id, not
-# something to bake into a tracked script. Opt-in, same as
-# SATURDAY_VOICE_STT_URL below: unset skips the leg with a log line,
-# it doesn't abort the whole stack (this is an experimental parallel
-# path, not core to most runs of this repo).
-DRIVE_FOLDER_ID="${DRIVE_FOLDER_ID:-}"
-BACKEND_POLL_INTERVAL="${BACKEND_POLL_INTERVAL:-5s}"
-BACKEND_LOG="$XDG_STATE_HOME_RESOLVED/saturday/backend.log"
-BACKEND_PIDFILE="${TMPDIR:-/tmp}/saturday-stack-backend.pid"
-
 # Headless saturday-voice — talks to a rented moshi-server pod directly
-# (see orchestrator/, moshiclient/, saturday-voice/). Unlike backend's
-# DRIVE_FOLDER_ID (a one-time OAuth setup), SATURDAY_VOICE_STT_URL points
+# (see orchestrator/, moshiclient/, saturday-voice/). SATURDAY_VOICE_STT_URL points
 # at an EPHEMERAL rented pod's subdomain that changes every time a new pod
 # is started — most sessions won't have one running at all. So this leg is
 # opt-in, not hard-fail: unset means "skip it, log why," not "abort the
@@ -79,17 +57,11 @@ VOICE_PIDFILE="${TMPDIR:-/tmp}/saturday-stack-voice.pid"
 #
 # saturday-stack's own idempotency guard ("tmux has-session → attach
 # instead of relaunch", near the bottom of this script) only protects
-# against a duplicate tmux SESSION. watcher/stage/backend are detached
+# against a duplicate tmux SESSION. watcher/stage/voice are detached
 # background processes, not tmux panes — they can survive a killed or
 # crashed tmux session, so a later saturday-stack run that reaches the
 # launch block below would otherwise start a second instance of each,
-# right alongside the orphaned first one. Confirmed live 2026-09-08: an
-# orphaned saturday-backend from a prior session kept polling Drive
-# every 5s in parallel with a freshly-launched one — both individually
-# honoring --poll-interval correctly, but the combined log/API traffic
-# looked from outside exactly like the interval wasn't being honored at
-# all (~35 req/s sustained, 90MB/hour of log growth on an already-96%-
-# full root filesystem).
+# right alongside the orphaned first one.
 already_running() {
     local pidfile="$1"
     [ -f "$pidfile" ] || return 1
@@ -170,14 +142,11 @@ case "${1:-}" in
         if ! command -v tmux >/dev/null 2>&1; then
             echo "saturday-stack: tmux missing (apt install tmux)" >&2; rc=1
         fi
-        for bin in saturday-watcher saturday-mayor saturday-stage saturday-thinking saturday-backend; do
+        for bin in saturday-watcher saturday-mayor saturday-stage saturday-thinking; do
             if ! command -v "$bin" >/dev/null 2>&1 && [ ! -x "$HOME/go/bin/$bin" ]; then
                 echo "saturday-stack: $bin not found on PATH or ~/go/bin" >&2; rc=1
             fi
         done
-        if [ -z "$DRIVE_FOLDER_ID" ]; then
-            echo "saturday-stack: DRIVE_FOLDER_ID not set — backend leg won't start (export it, see saturday-backend/README.md)" >&2
-        fi
         if ! command -v saturday-voice >/dev/null 2>&1 && [ ! -x "$HOME/go/bin/saturday-voice" ]; then
             echo "saturday-stack: saturday-voice not found on PATH or ~/go/bin — that leg is opt-in anyway, not a hard failure" >&2
         elif [ -z "$SATURDAY_VOICE_STT_URL" ]; then
@@ -230,14 +199,6 @@ case "${1:-}" in
                 kill "$SPID" 2>/dev/null && echo "saturday-stack: stage (pid $SPID) killed."
             fi
             rm -f "$STAGE_PIDFILE"
-        fi
-        # Kill headless backend (same shape as watcher/stage above).
-        if [ -f "$BACKEND_PIDFILE" ]; then
-            BPID=$(cat "$BACKEND_PIDFILE" 2>/dev/null)
-            if [ -n "$BPID" ] && kill -0 "$BPID" 2>/dev/null; then
-                kill "$BPID" 2>/dev/null && echo "saturday-stack: backend (pid $BPID) killed."
-            fi
-            rm -f "$BACKEND_PIDFILE"
         fi
         # Kill headless saturday-voice, if it was started (opt-in leg).
         if [ -f "$VOICE_PIDFILE" ]; then
@@ -358,25 +319,6 @@ else
     ~/go/bin/saturday-stage --sock "$STAGE_SOCK" >> "$STAGE_LOG" 2>&1 &
     echo $! > "$STAGE_PIDFILE"
     echo "saturday-stack: stage running headless (pid $(cat "$STAGE_PIDFILE")), log → $STAGE_LOG"
-fi
-
-# Headless backend — phone-voice Drive relay. Same "headless services first"
-# block as watcher/stage; only needs the watcher socket, no ordering
-# dependency on mayor. Opt-in, same as saturday-voice below: skip with a
-# log line when DRIVE_FOLDER_ID is unset, don't block the rest of the stack.
-if [ -n "$DRIVE_FOLDER_ID" ]; then
-    if already_running "$BACKEND_PIDFILE"; then
-        echo "saturday-stack: backend already running (pid $(cat "$BACKEND_PIDFILE")), not starting a second instance"
-    elif ! command -v saturday-backend >/dev/null 2>&1 && [ ! -x "$HOME/go/bin/saturday-backend" ]; then
-        echo "saturday-stack: DRIVE_FOLDER_ID set but saturday-backend not found on PATH or in ~/go/bin — backend leg skipped" >&2
-    else
-        mkdir -p "$(dirname "$BACKEND_LOG")"
-        ~/go/bin/saturday-backend --drive-folder-id "$DRIVE_FOLDER_ID" --poll-interval "$BACKEND_POLL_INTERVAL" --stage-sock "$STAGE_SOCK" --stage-tile >> "$BACKEND_LOG" 2>&1 &
-        echo $! > "$BACKEND_PIDFILE"
-        echo "saturday-stack: backend running headless (pid $(cat "$BACKEND_PIDFILE")), log → $BACKEND_LOG"
-    fi
-else
-    echo "saturday-stack: backend skipped (DRIVE_FOLDER_ID unset — one-time Google Cloud / --drive-login setup: saturday-backend/README.md)"
 fi
 
 # Headless saturday-voice — opt-in (see the var block above for why this

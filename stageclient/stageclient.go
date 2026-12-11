@@ -1,8 +1,8 @@
 // Package stageclient dials the saturday-stage window-choreography sidecar
 // and writes focus/restore commands from an inject lifecycle. Extracted
-// from saturday-mayor (its original owner) so saturday-backend's
-// Drive-relay inject path can dial the same sidecar the same way, without
-// either binary depending on the other's package main.
+// from saturday-mayor (its original owner) so other binaries
+// can dial the same sidecar the same way, without depending on another
+// binary's package main.
 package stageclient
 
 import (

@@ -4,6 +4,14 @@ Saturday had milestone labels (V0.2.x, V0.3.1) in `ROADMAP.md` before it had
 git tags. v0.4.0 is the first tag and covers everything since V0.3.1
 (2026-07-14).
 
+## Unreleased
+
+### Removed
+
+- `saturday-backend` (the Google Drive voice-notes relay) and the stack's Drive
+  leg (`DRIVE_FOLDER_ID`, `BACKEND_POLL_INTERVAL`). Claude Duet now lists and
+  messages Remote Control sessions by name, which replaces the relay.
+
 ## v0.5.0 — 2026-11-29
 
 ### saturday-cockpit

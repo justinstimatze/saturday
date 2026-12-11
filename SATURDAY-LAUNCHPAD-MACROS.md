@@ -55,7 +55,7 @@ Confirmed by reading the real files this session, not assumed:
   stack already sits on this box, just not wired to anything scriptable.
 - **`SATURDAY-VOICE-NATIVE.md`'s §3 already names a "PC, RTX 3080 (10GB)"**
   as part of Saturday's own planned hardware topology (hosting
-  `saturday-backend`). Whether that's the same Windows box Justin means by
+  the former Drive relay). Whether that's the same Windows box Justin means by
   "sending prerecorded inputs to windows" is **not confirmed** — worth
   asking rather than assuming, since the doc doesn't say what OS that PC
   runs.

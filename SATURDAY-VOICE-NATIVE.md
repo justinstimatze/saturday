@@ -1,5 +1,6 @@
 # Saturday Native — implementation spec
 
+**Retired:** §2's Google Drive relay and `saturday-backend` were retired in favour of Claude Duet driving Remote Control sessions; §2 is kept as a record.
 **Status:** design, not yet started — but §2's mechanism is hand-tested and working
 **Supersedes:** `SATURDAY-MCP-MODE.md` (kept in git history for the record — its premise didn't survive contact with research, see §0)
 **Audience:** a Claude Code session with the `saturday` repo checked out
