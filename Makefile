@@ -49,11 +49,14 @@ install-timer:
 	@systemctl --user enable --now saturday-transcript-rotate.timer
 	@systemctl --user list-timers saturday-transcript-rotate.timer --no-pager
 
+# go.work has no module at the root, so ./... matches nothing; list each one.
+WORKSPACE_PKGS = $$(go list -m -f '{{.Path}}/...')
+
 test:
-	@go test ./...
+	@go test $(WORKSPACE_PKGS)
 
 vet:
-	@go vet ./...
+	@go vet $(WORKSPACE_PKGS)
 
 # saturday-cockpit is bash, not Go, so none of the Go gates see it.
 shell-check:
