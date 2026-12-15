@@ -121,7 +121,8 @@ saturday-cockpit status                  # list panes (pane_id, pid, cwd)
 Session name is `cc-cockpit` (matches stage's activity allowlist). Hotkeys
 work anywhere in tmux once a cockpit has run once: `Alt+1`..`9` jumps to
 pane N zoomed full-screen (press again to un-zoom), `Alt+0` forces the
-tiled overview. See the script's own header comment for `add --resume`,
+tiled overview, `Alt+n` (the letter) goes to the next pane with a question,
+else the one that finished longest ago unseen. See the script's own header comment for `add --resume`,
 `add --pellicle`, and env overrides (`COCKPIT`, `COCKPIT_TILE`).
 
 ## Install

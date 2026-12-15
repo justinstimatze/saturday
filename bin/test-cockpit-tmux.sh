@@ -111,6 +111,57 @@ CLAUDE_CMD="$fake --resume sess-big" COCKPIT_ROTATE_MB=1 "$cockpit" add "$jup" >
 same "  and trims that session's transcript when it's over the threshold" \
     "$(grep -c "sess-big's transcript is over 1 MB" "$fixture/add3.out")" "1"
 
+# a fake gantline reports whatever activity the test sets for pane 3
+mkdir -p "$fixture/bin"
+cat > "$fixture/bin/gantline" <<'EOF'
+#!/bin/sh
+printf '{\n  "activity": "%s",\n  "since": "%s"\n}\n' $(cat "$FAKE_STATE/$3" 2>/dev/null || echo working t0)
+EOF
+chmod +x "$fixture/bin/gantline"
+export FAKE_STATE="$fixture/gantline" PATH="$fixture/bin:$PATH"
+mkdir -p "$FAKE_STATE"
+marks() { "$cockpit" attention cc-test 2>&1; }
+build
+p3="$(tmux split-window -d -t cc-test -P -F '#{pane_id}' "sleep 600")"
+p4="$(tmux split-window -d -t "$p1" -P -F '#{pane_id}' "sleep 600")"
+tmux set-option -p -t "$p3" @cockpit_slot 3; tmux set-option -p -t "$p4" @cockpit_slot 4
+CLAUDE_CMD="$fake" "$cockpit" add --resume Alpha > /dev/null 2>&1 # installs the hook and key
+same "add binds Alt+n" "$(tmux list-keys -T root | grep -c 'M-n .*saturday-cockpit. next')" "1"
+tmux kill-pane -t "$p2"; tmux select-pane -t "$p1"
+echo "awaiting_permission t1" > "$FAKE_STATE/$p3"
+same "a pane waiting on an answer is marked with no dialog on screen" "$(marks)" "?3"
+echo "stopped t2" > "$FAKE_STATE/$p3"
+same "a finished turn is marked" "$(marks)" "●3"
+echo "idle t3" > "$FAKE_STATE/$p3"
+same "  and stays marked once idle" "$(marks)" "●3"
+echo "awaiting_permission t4" > "$FAKE_STATE/$p4"; marks > /dev/null
+"$cockpit" next cc-test
+active() { tmux display-message -p -t cc-test: '#{@cockpit_slot} #{window_zoomed_flag}'; }
+same "next goes to the question first, zoomed" "$(active)" "4 1"
+"$cockpit" next cc-test
+same "  then to the finished pane" "$(active)" "3 1"
+tmux select-pane -t "$p1"
+same "  which stays seen after leaving it" "$(marks)" "?4"
+echo "stopped t5" > "$FAKE_STATE/$p3"
+same "a later turn marks it again" "$(marks)" "●3 ?4"
+tmux select-pane -t "$p3"; tmux select-pane -t "$p1"
+same "a glance between refreshes clears it" "$(marks)" "?4"
+echo "elicitation t6" > "$FAKE_STATE/$p4"
+same "an MCP server's question is marked" "$(marks)" "?4"
+echo "stopped t7" > "$FAKE_STATE/$p3"; marks > /dev/null
+echo "working t7" > "$FAKE_STATE/$p4"; marks > /dev/null
+tmux break-pane -d -s "$p3"
+"$cockpit" next cc-test
+same "next reaches a pane in another window (alone there, so no zoom)" "$(active)" "3 0"
+echo "stopped t8" > "$FAKE_STATE/$p3"
+sleep 60 | tmux -C attach -t cc-test > /dev/null 2>&1 &
+for _ in 1 2 3 4 5 6 7 8 9 10; do [ "$(tmux display -p -t "$p3" '#{session_attached}')" = 1 ] && break; sleep 0.1; done
+same "a turn that ends while you watch the pane is never marked" "$(marks)" ""
+tmux detach-client -s cc-test
+echo "stopped t9" > "$FAKE_STATE/$p3"; marks > /dev/null
+echo "working t10" > "$FAKE_STATE/$p3"
+same "working clears it" "$(marks)" ""
+
 if [ "$fails" -gt 0 ]; then
     cat "$fixture/add.out" 2>/dev/null
     echo "$fails failure(s)"

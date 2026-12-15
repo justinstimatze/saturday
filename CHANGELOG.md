@@ -6,6 +6,14 @@ git tags. v0.4.0 is the first tag and covers everything since V0.3.1
 
 ## Unreleased
 
+### saturday-cockpit
+
+- `Alt+n` (the letter), or `saturday-cockpit next`, jumps to the next pane
+  with a question, else to the one that finished longest ago.
+- `●` stays until you select the pane or it works again. Before, it went a
+  minute after the turn ended. `?` also covers a question with no dialog on
+  screen.
+
 ### Removed
 
 - `saturday-backend` (the Google Drive voice-notes relay) and the stack's Drive

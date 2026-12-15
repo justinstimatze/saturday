@@ -142,11 +142,16 @@ backend_apply_border_format() {
         " $(_tmux_pane_hotkey_label):#{?@cockpit_title,#{@cockpit_title},#{b:pane_current_path}}#{?@cockpit_attn, #{@cockpit_attn},} "
     # The status line runs `attention` every status-interval: it marks
     # panes that need the user (see cockpit_attention) and lists them.
-    # COCKPIT_ATTENTION=0 leaves the status line alone.
+    # Selecting a pane, by key or mouse, counts as looking at it, so its ●
+    # goes at once. Alt+n (the letter) runs cockpit_next.
+    # COCKPIT_ATTENTION=0 skips all of it.
     if [ "${COCKPIT_ATTENTION:-1}" != 0 ]; then
         local self
         self="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/saturday-cockpit"
         tmux set-option -t "$SESSION" status-right-length 60
         tmux set-option -t "$SESSION" status-right "#($self attention '#{session_name}') %H:%M "
+        tmux set-hook -t "$SESSION" after-select-pane \
+            "set-option -pF @cockpit_done '#{s/^new /seen /:@cockpit_done}' ; set-option -pF @cockpit_attn '#{s/^●//:@cockpit_attn}'"
+        tmux bind-key -n M-n run-shell "'$self' next '#{session_name}'"
     fi
 }

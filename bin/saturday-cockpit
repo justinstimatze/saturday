@@ -140,14 +140,19 @@
 #   saturday-cockpit attention [session]
 #                                   # mark the panes that need you on their
 #                                   # border and print them ("?11 ●5 *3"):
-#                                   # ? dialog, ● stopped at the prompt,
-#                                   # * frozen, x dead, m unread dispatch
-#                                   # mail and no watch armed to wake for
-#                                   # it. The status line runs
+#                                   # ? waiting on your answer, ● finished
+#                                   # and not looked at since, * frozen,
+#                                   # x dead, m unread dispatch mail and no
+#                                   # watch armed to wake for it. The
+#                                   # status line runs
 #                                   # it on its own every status-interval;
 #                                   # COCKPIT_ATTENTION=0 at launch or add
-#                                   # leaves the status line alone. Reads
+#                                   # skips it, and the Alt+n key. Reads
 #                                   # activity through gantline if present.
+#   saturday-cockpit next [session]
+#                                   # jump, zoomed, to the next ?, else to
+#                                   # the oldest ●.
+#                                   # The Alt+n (lowercase) key runs it.
 #   restart, wake and watch are tmux-only (ttmux has no respawn, pane pid
 #   or detached split). bin/saturday-cockpit-term opens the cockpit in a
 #   terminal window of its own, for callers without one.
@@ -156,6 +161,8 @@
 #   Alt+1..9   jump to pane N, zoomed full-screen; press the same number
 #              again to toggle back to the tiled overview. Also wakes the
 #              pane if it's suspended.
+#   Alt+n      (the letter) jump to the next question, else the oldest
+#              unseen finished pane
 #   Alt+0      force the tiled overview regardless of zoom state
 #
 # Manifest: ~/.local/state/saturday-cockpit/<session>.tsv, one row per
@@ -806,21 +813,37 @@ cockpit_status() {
 }
 
 # pane_attention prints the mark for a pane that needs the user, or nothing:
-# ? a dialog (permission prompt, picker), ● claude stopped at its prompt,
-# * frozen (a memory protector paused its cgroup), x dead; cockpit_attention
-# adds m for unread dispatch mail with no watch armed. Activity comes
+# ? waiting on an answer (permission prompt, question, picker), ● a turn
+# ended and the pane hasn't been looked at since, * frozen (a memory
+# protector paused its cgroup), x dead; cockpit_attention adds m for unread
+# dispatch mail with no watch armed. Activity comes
 # from gantline, which reads the pane's screen; Claude's own session record
 # says busy for panes sitting at an empty prompt, so it can't serve here.
 # Without gantline only frozen and dead are marked.
 pane_attention() {
-    local pane="$1" pid="$2" dead="$3" kind="$4" js
+    local pane="$1" pid="$2" dead="$3" kind="$4" js viewed since turn
     if [ "$dead" = "1" ]; then echo x; return; fi
     if [ "$pid" != "-" ] && pane_frozen "$pid"; then echo '*'; return; fi
     [ "$kind" = "watch" ] && return 0
     command -v gantline >/dev/null || return 0
     js="$(gantline status --pane "$pane" --json 2>/dev/null)" || return 0
-    if grep -q '"dialog": *"' <<< "$js" || grep -q '"dialog": *{' <<< "$js"; then echo '?'; return; fi
-    grep -q '"activity": *"stopped"' <<< "$js" && echo '●'
+    viewed="$(tmux display-message -p -t "$pane" '#{&&:#{session_attached},#{&&:#{window_active},#{pane_active}}}')"
+    turn="$(tmux show-options -pqv -t "$pane" @cockpit_done 2>/dev/null)"
+    # A question scrolled out of view has no dialog on screen, so the hooks'
+    # own word counts too.
+    if grep -qE '"dialog": *["{]|"activity": *"(awaiting_permission|elicitation)"' <<< "$js"; then echo '?'; return; fi
+    # "stopped" turns into "idle" a minute after the turn ends, so the mark is
+    # kept in @cockpit_done as "<new|seen> <when the turn ended>": new until
+    # the pane is looked at, dropped once it works again.
+    if grep -q '"activity": *"stopped"' <<< "$js"; then
+        since="$(sed -n 's/^ *"since": *"\([^"]*\)".*/\1/p' <<< "$js")"
+        [ "${turn#* }" = "$since" ] || turn="new $since"
+    elif ! grep -q '"activity": *"idle"' <<< "$js"; then
+        turn=""
+    fi
+    [ "$viewed" = 1 ] && turn="${turn/#new /seen }"
+    tmux set-option -p -t "$pane" @cockpit_done "$turn" 2>/dev/null
+    [ "${turn%% *}" = new ] && echo '●'
     return 0
 }
 
@@ -848,6 +871,30 @@ cockpit_attention() {
         [ -n "$mark" ] && out+=("$mark$slot")
     done <<< "$details"
     printf '%s\n' "${out[*]}"
+}
+
+# cockpit_next jumps, zoomed, to the next ? by slot after the current pane,
+# else to the ● that finished longest ago; frozen and dead panes are skipped.
+# It reads the marks cockpit_attention last stored, so it is instant and at
+# most one status-interval stale. Selecting a pane clears its ● (the hook in
+# backend_apply_border_format), so pressing the key again moves on.
+cockpit_next() {
+    local cur pane
+    cur="$(tmux display-message -p -t "$SESSION:" '#{@cockpit_slot}')"
+    pane="$(tmux list-panes -s -t "$SESSION" -F '#{@cockpit_slot}|#{pane_id}|#{@cockpit_attn}|#{@cockpit_done}' |
+        awk -F'|' -v cur="${cur:-0}" '
+            $1 == "" || $1 == cur { next }
+            $3 ~ /^\?/ { printf "0 %04d %s\n", ($1 + 0 > cur + 0 ? $1 : $1 + 1000), $2 }
+            $3 ~ /^●/  { split($4, t, " "); printf "1 %s %s\n", t[2], $2 }' |
+        sort | awk 'NR == 1 { print $3 }')"
+    if [ -z "$pane" ]; then
+        tmux display-message -t "$SESSION:" "no pane has a question or an unseen finish" 2>/dev/null
+        return 0
+    fi
+    kill -CONT "$(tmux display-message -p -t "$pane" '#{pane_pid}')" 2>/dev/null
+    tmux select-window -t "$pane"
+    tmux select-pane -t "$pane"
+    [ "$(tmux display-message -p -t "$pane" '#{window_zoomed_flag}')" = 1 ] || tmux resize-pane -Z -t "$pane"
 }
 
 # stub_cmd_for <dir> <role> <inst> <delay_ms> prints the placeholder command
@@ -1063,6 +1110,13 @@ case "${1:-}" in
         [ -n "${2:-}" ] && SESSION="$2"
         require_tmux_backend attention
         backend_has_session && cockpit_attention
+        exit 0
+        ;;
+    next)
+        # Run by the Alt+n key (see backend_apply_border_format).
+        [ -n "${2:-}" ] && SESSION="$2"
+        require_tmux_backend next
+        backend_has_session && cockpit_next
         exit 0
         ;;
     status)
@@ -1528,7 +1582,7 @@ if [ "$boot" -eq 1 ]; then
 fi
 
 echo "saturday-cockpit: '$SESSION' up with $(($# + 1)) panes ($LAYOUT)."
-echo "  Alt+1..9 jump-and-zoom to a pane (press again to un-zoom), Alt+0 forces the overview."
+echo "  Alt+1..9 jump-and-zoom to a pane (press again to un-zoom), Alt+0 forces the overview, Alt+n (the letter) goes to the next question or finished pane."
 echo "  stage drives zoom/tile on inject when mayor runs with --stage-zoom / --stage-tile."
 print_launch_summary
 for row in "${restore_watch[@]}"; do
