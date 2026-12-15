@@ -155,13 +155,17 @@ backend_split_strip() {
         # -U pushed its top edge outward/up, growing it).
         ttmux resize-pane -t "$pane" -D "$shrink" >/dev/null 2>&1 || true
     fi
+    ttmux select-pane -t "$target" >/dev/null 2>&1 || true
     echo "$pane"
 }
 
 backend_capture() { ttmux capture-pane -t "$1" 2>/dev/null; }
 
 backend_select_layout() { ttmux select-layout "$LAYOUT" >/dev/null 2>&1 || true; }
-backend_select_pane() { ttmux select-pane -t "$1"; }
+# ttmux's split has no -d, so a new pane takes focus here, and there is no
+# zoom to put back.
+backend_zoomed_pane() { :; }
+backend_rezoom() { :; }
 
 # ---- slot/title sidecar --------------------------------------------------
 #

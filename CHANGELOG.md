@@ -13,6 +13,7 @@ git tags. v0.4.0 is the first tag and covers everything since V0.3.1
 - `●` stays until you select the pane or it works again. Before, it went a
   minute after the turn ended. `?` also covers a question with no dialog on
   screen.
+- `add` leaves focus and zoom on the pane you're in (tmux backend).
 
 ### Removed
 

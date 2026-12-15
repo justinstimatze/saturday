@@ -347,13 +347,15 @@ ensure_pane_slots() {
 # re-derive it with list-panes | tail.
 add_pane() {
     local dir="$1" cmd="${2:-$CLAUDE_CMD}" title="${3:-}"
-    local pane_id
+    local pane_id zoomed
+    zoomed="$(backend_zoomed_pane)"
     pane_id="$(backend_split "$SESSION" "$dir" "$(with_kickoff "$cmd")")"
     backend_set_dir "$pane_id" "$dir"
     [ -n "$title" ] && backend_set_title "$pane_id" "$title"
     backend_set_slot "$pane_id" "$(next_free_slot)"
     tag_pane "$pane_id" claude "$dir" "$cmd"
     backend_select_layout
+    backend_rezoom "$zoomed"
     LAST_PANE="$pane_id"
 }
 
@@ -743,7 +745,7 @@ restart_pane() {
 # stage never mistakes it for a project's pane: mayor finds panes by the
 # claude pid in their process tree (inject.FindTmuxPane), not by cwd.
 add_watch_pane() {
-    local name="$1" dir="$2" own_window="$3" cmd="$4" win count zoomed active pane where
+    local name="$1" dir="$2" own_window="$3" cmd="$4" win count zoomed pane where
     win="$SESSION:^"
     count="$(tmux list-panes -t "$win" | wc -l)"
     if [ "$own_window" -eq 1 ] || [ "$count" -ge "${COCKPIT_WATCH_MAX_PANES:-9}" ]; then
@@ -751,11 +753,10 @@ add_watch_pane() {
         where="its own window '$name'"
         [ "$own_window" -eq 1 ] || where="$where (the cockpit window already has $count panes)"
     else
-        zoomed="$(tmux display-message -p -t "$win" '#{window_zoomed_flag}')"
-        active="$(tmux display-message -p -t "$win" '#{pane_id}')"
+        zoomed="$(backend_zoomed_pane)"
         pane="$(tmux split-window -d -t "$win" -c "$dir" -P -F '#{pane_id}' "$cmd")"
         tmux select-layout -t "$win" "$LAYOUT" >/dev/null
-        [ "$zoomed" = "1" ] && tmux resize-pane -Z -t "$active"
+        backend_rezoom "$zoomed"
         where="the cockpit window"
     fi
     backend_set_slot "$pane" "$(next_free_slot)"
@@ -1018,7 +1019,8 @@ add_pane_pellicle() {
         return 1
     fi
 
-    local claude_pane_id
+    local claude_pane_id zoomed
+    zoomed="$(backend_zoomed_pane)"
     claude_pane_id="$(backend_split "$SESSION" "$dir" "$(with_kickoff "$cmd")")"
     backend_set_dir "$claude_pane_id" "$dir"
     [ -n "$title" ] && backend_set_title "$claude_pane_id" "$title"
@@ -1034,8 +1036,8 @@ add_pane_pellicle() {
     backend_set_meta "$render_pane_id" kind strip
     echo "$render_pane_id" > "$dir/.pellicle-pane"
 
-    backend_select_pane "$claude_pane_id"
     backend_select_layout
+    backend_rezoom "$zoomed"
     LAST_PANE="$claude_pane_id"
 }
 

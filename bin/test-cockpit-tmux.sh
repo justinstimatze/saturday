@@ -100,7 +100,14 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$fixture/launches" ] && break; sleep 0.1
 same "  resuming the slot's own session" "$(cat "$fixture/launches")" "--resume sess-own"
 same "  in slot 2's pane" "$(tmux display-message -p -t "$p2" '#{pane_dead}')" "0"
 
+tmux select-pane -t "$p1"; tmux resize-pane -Z -t "$p1"
 CLAUDE_CMD="$fake --resume sess-newer" "$cockpit" add "$jup" > "$fixture/add2.out" 2>&1
+same "add leaves focus and zoom on the pane in use" \
+    "$(tmux display-message -p -t cc-test: '#{pane_id} #{window_zoomed_flag}')" "$p1 1"
+tmux resize-pane -Z -t "$p1"
+CLAUDE_CMD="$fake" "$cockpit" add "$jup" > /dev/null 2>&1
+same "  and doesn't zoom one that wasn't" \
+    "$(tmux display-message -p -t cc-test: '#{pane_id} #{window_zoomed_flag}')" "$p1 0"
 same "add points the status line at attention" \
     "$(tmux show -t cc-test -v status-right | grep -c "saturday-cockpit attention '#{session_name}'")" "1"
 same "add with --resume <id> in CLAUDE_CMD names that session" \

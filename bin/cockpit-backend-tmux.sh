@@ -57,11 +57,12 @@ backend_pane_details() {
 backend_pane_count() { tmux list-panes -s -t "$SESSION" | wc -l; }
 
 # A session target means the cockpit's first window (^), not whichever
-# window is active: a watch pane may have one of its own.
+# window is active: a watch pane may have one of its own. -d keeps focus
+# where it is: the user may be typing in another pane.
 backend_split() {
     local target="$1" dir="$2" cmd="$3"
     [ "$target" = "$SESSION" ] && target="$SESSION:^"
-    tmux split-window -t "$target" -P -F '#{pane_id}' "cd '$dir' && exec $cmd"
+    tmux split-window -d -t "$target" -P -F '#{pane_id}' "cd '$dir' && exec $cmd"
 }
 
 # backend_split_strip: a small fixed-height pane ANCHORED ABOVE $target,
@@ -70,7 +71,7 @@ backend_split() {
 # pre-backend-split code had it.
 backend_split_strip() {
     local target="$1" dir="$2" cmd="$3" lines="$4"
-    tmux split-window -v -b -l "$lines" -t "$target" -c "$dir" -P -F '#{pane_id}' "$cmd"
+    tmux split-window -d -v -b -l "$lines" -t "$target" -c "$dir" -P -F '#{pane_id}' "$cmd"
 }
 
 backend_capture() { tmux capture-pane -t "$1" -p 2>/dev/null; }
@@ -82,7 +83,12 @@ backend_kill_pane() { tmux kill-pane -t "$1"; }
 backend_pane_dead() { [ "$(tmux display-message -p -t "$1" '#{pane_dead}' 2>/dev/null)" = "1" ]; }
 
 backend_select_layout() { tmux select-layout -t "$SESSION:^" "$LAYOUT" >/dev/null; }
-backend_select_pane() { tmux select-pane -t "$1"; }
+
+# A split and a layout change both un-zoom the window. backend_zoomed_pane
+# prints the zoomed pane of the cockpit window, or nothing, to hand back to
+# backend_rezoom once the new pane is laid out.
+backend_zoomed_pane() { tmux display-message -p -t "$SESSION:^" '#{?window_zoomed_flag,#{pane_id},}'; }
+backend_rezoom() { [ -z "$1" ] || tmux resize-pane -Z -t "$1"; }
 
 backend_used_slots() {
     tmux list-panes -s -t "$SESSION" -F '#{@cockpit_slot}' 2>/dev/null | grep -E '^[0-9]+$' | sort -n
