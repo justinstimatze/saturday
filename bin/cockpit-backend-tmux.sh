@@ -154,8 +154,15 @@ backend_apply_border_format() {
     if [ "${COCKPIT_ATTENTION:-1}" != 0 ]; then
         local self
         self="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/saturday-cockpit"
-        tmux set-option -t "$SESSION" status-right-length 60
-        tmux set-option -t "$SESSION" status-right "#($self attention '#{session_name}') %H:%M "
+        # COCKPIT_STATUS_EXTRA, if set, is a command whose one-line output
+        # goes at the left of the status bar's right side (refreshed with it).
+        local extra="" width=60
+        if [ -n "${COCKPIT_STATUS_EXTRA:-}" ]; then
+            extra="#(${COCKPIT_STATUS_EXTRA}) │ "
+            width=140
+        fi
+        tmux set-option -t "$SESSION" status-right-length "$width"
+        tmux set-option -t "$SESSION" status-right "${extra}#($self attention '#{session_name}') %H:%M "
         tmux set-hook -t "$SESSION" after-select-pane \
             "set-option -pF @cockpit_done '#{s/^new /seen /:@cockpit_done}' ; set-option -pF @cockpit_attn '#{s/^●//:@cockpit_attn}'"
         tmux bind-key -n M-n run-shell "'$self' next '#{session_name}'"

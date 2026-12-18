@@ -8,6 +8,8 @@ git tags. v0.4.0 is the first tag and covers everything since V0.3.1
 
 ### saturday-cockpit
 
+- `COCKPIT_STATUS_EXTRA`, if set to a command, puts that command's one-line output
+  at the start of the status bar's right side, refreshed with the rest of it.
 - `Alt+n` (the letter), or `saturday-cockpit next`, jumps to the next pane
   with a question, else to the one that finished longest ago.
 - `●` stays until you select the pane or it works again. Before, it went a
