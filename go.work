@@ -3,6 +3,7 @@ go 1.26.0
 use (
 	./eval
 	./eval/router
+	./harness
 	./inject
 	./llmcore
 	./moshiclient

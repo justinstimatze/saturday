@@ -6,6 +6,17 @@ git tags. v0.4.0 is the first tag and covers everything since V0.3.1
 
 ## Unreleased
 
+### harness (new)
+
+- `harness/`: the in-process `Harness` interface (inject, observe normalized
+  idle/working/waiting_permission/waiting_input/dead events, usage, cancel) and
+  an ACP adapter on coder/acp-go-sdk. `saturday harness run --agent agy` keeps
+  one persistent `agy acp` session as a workstream, streams it, logs JSONL
+  events, takes prompts from stdin or a local socket (`harness send`, `status`,
+  `cancel`, `watch`), passes MCP servers per session (so a session can join the
+  dispatch fleet) and answers permission requests conservatively: writes
+  outside the session directory are denied. See `harness/README.md`.
+
 ### saturday-cockpit
 
 - `COCKPIT_STATUS_EXTRA`, if set to a command, puts that command's one-line output

@@ -42,9 +42,9 @@ Screen driving (gantline) stays the fallback for agents without ACP and for a se
 
 ## Laws
 
-Enforced: 0 of 2. An unchecked law is a sentence; nothing fails when code breaks it. A law counts as enforced only once a test or check named next to it runs and fails on a violation.
+Enforced: 1 of 2. An unchecked law is a sentence; nothing fails when code breaks it. A law counts as enforced only once a test or check named next to it runs and fails on a violation.
 
-- LAW (unchecked): The adapter layer is an in-process Go `Harness` interface inside the Saturday binary. Separate adapter processes speaking ACP or a published protocol are a later option that the interface must keep open.
+- LAW (enforced, partly: `var _ Harness = (*ACP)(nil)` in `harness/acp.go` fails the build if the ACP adapter stops satisfying the interface, and `saturday` links it in-process; a second adapter or a separate adapter process is not checked): The adapter layer is an in-process Go `Harness` interface inside the Saturday binary. Separate adapter processes speaking ACP or a published protocol are a later option that the interface must keep open.
 - LAW (unchecked): No task changes harness or model without the user's yes. When the weekly Opus allowance runs low, the mayor proposes a harness and model for each new task, with its reason and expected cost, by voice or text, and waits for an answer. A task already running is never moved. There is no automatic fallback order. The mayor is general-purpose and carries no logic specific to any one project. A spoken override always wins.
 
 ## Declined
@@ -63,14 +63,14 @@ Each of these is unreviewed and still a guess. Numbers are kept from the pre-spl
 
 ### Saturday
 
-10. Canonical event schema with a fixed state machine (`idle`, `working`, `waiting_permission`, `waiting_input`, `dead`). The 200ms JSONL poll becomes a detail of the Claude adapter.
+10. Canonical event schema with a fixed state machine (`idle`, `working`, `waiting_permission`, `waiting_input`, `dead`). The 200ms JSONL poll becomes a detail of the Claude adapter. *Realized for ACP agents in `harness/` (2026-12-18): `Harness`, `Event`, `State`, `Usage`; the Claude adapter is still to do.*
 11. The Claude adapter lands first as a pure refactor with a recorded-transcript replay test and no behaviour change.
 12. The omp adapter is pane-based, uses omp-hooks-plus to feed Claude-style hooks into `hookbridge`, and probes which events it delivers at startup.
 13. The voice front end is unchanged and blind to which harness answers. The phone relay carries canonical events with a harness label.
 14. Session registry lives in SQLite at `~/.local/state/saturday/sessions.db`. If Agent of Empires is adopted, its daemon API holds the session registry instead and this guess drops.
-16. Saturday adapters speak ACP where the agent offers it (Vibe and Antigravity now; Claude Code through a bridge; opencode and pi per their docs) and use gantline-style screen driving for the rest. This keeps the in-process `Harness` interface from the law above and puts an ACP client behind it.
+16. Saturday adapters speak ACP where the agent offers it (Vibe and Antigravity now; Claude Code through a bridge; opencode and pi per their docs) and use gantline-style screen driving for the rest. This keeps the in-process `Harness` interface from the law above and puts an ACP client behind it. *Realized for Antigravity and Vibe in `harness/` (2026-12-18): an ACP adapter on coder/acp-go-sdk and `saturday harness run|send|status|cancel|watch`, live-verified against `agy acp` 1.6.0 (see `harness/README.md`). Not yet: Claude Code, mayor routing through the interface, the session registry (item 14).*
 17. Agent of Empires supplies sessions, worktrees and the phone and web view, and Saturday drives it through `aoe send` or its HTTP API. `delegate` stays the capped, priced runner for Vibe. `aoe hooks approve` adds AoE's own entries beside existing ones in every agent's config (for Claude, a SessionStart hook that records the session id and PreToolUse/Stop hooks that write a status), for every session, including those outside AoE; its ACP structured view needs none of them.
-18. gantline gets a profile per non-Claude agent, each with its own screen fingerprints verified against real captures and its own event source (hooks where the agent has them, otherwise screen and session files). Vibe's profile is lower priority than the ACP client; Antigravity gets no driving profile: agents reach it through `agy acp` or `agy -p` (see the terms note under Interest noted).
+18. gantline gets a profile per non-Claude agent, each with its own screen fingerprints verified against real captures and its own event source (hooks where the agent has them, otherwise screen and session files). Vibe's profile is lower priority than the ACP client; Antigravity gets no driving profile: agents reach it through `agy acp` or `agy -p` (see the terms note under Interest noted). *The ACP route is built: `saturday harness run --agent agy` keeps one persistent agy session per workstream and takes injections on a local socket, so agents never type into a pane.*
 
 ## Interest noted, not ruled
 

@@ -24,6 +24,7 @@ build:
 	@cd sync              && go build $(LDFLAGS) -o ../$(BINDIR)/saturday-sync .
 	@cd saturday-voice    && go build $(LDFLAGS) -o ../$(BINDIR)/saturday-voice .
 	@cd transcript-rotate && go build $(LDFLAGS) -o ../$(BINDIR)/saturday-transcript-rotate .
+	@cd harness           && go build $(LDFLAGS) -o ../$(BINDIR)/saturday ./cmd/saturday
 	@echo "built $(VERSION) → $(BINDIR)/"
 
 install:
@@ -35,6 +36,7 @@ install:
 	@cd sync              && go build $(LDFLAGS) -o $(GOBIN)/saturday-sync .
 	@cd saturday-voice    && go build $(LDFLAGS) -o $(GOBIN)/saturday-voice .
 	@cd transcript-rotate && go build $(LDFLAGS) -o $(GOBIN)/saturday-transcript-rotate .
+	@cd harness           && go build $(LDFLAGS) -o $(GOBIN)/saturday ./cmd/saturday
 	@echo "installed $(VERSION) → $(GOBIN)/"
 
 # The daily transcript sweep (deploy/systemd/): installs its binary and the
@@ -68,7 +70,7 @@ lint:
 	@golangci-lint run ./...
 
 tidy:
-	@for d in saturday-mayor watcher saturday-hook saturday-stage saturday-thinking sync eval eval/router llmcore inject settle watcherclient stageclient orchestrator moshiclient saturday-voice; do \
+	@for d in saturday-mayor watcher saturday-hook saturday-stage saturday-thinking sync eval eval/router llmcore inject settle watcherclient stageclient orchestrator moshiclient saturday-voice harness; do \
 		(cd $$d && go mod tidy); \
 	done
 
@@ -81,10 +83,10 @@ hooks:
 ci:
 	@out=$$(gofmt -l .); \
 	if [ -n "$$out" ]; then echo "gofmt drift in:"; echo "$$out"; exit 1; fi
-	@for d in eval eval/router llmcore saturday-hook saturday-mayor saturday-stage saturday-thinking sync watcher inject settle watcherclient stageclient orchestrator moshiclient saturday-voice; do \
+	@for d in eval eval/router llmcore saturday-hook saturday-mayor saturday-stage saturday-thinking sync watcher inject settle watcherclient stageclient orchestrator moshiclient saturday-voice harness; do \
 		(cd $$d && go vet ./...) || exit 1; \
 	done
-	@for d in eval eval/router llmcore saturday-hook saturday-mayor saturday-stage saturday-thinking sync watcher inject settle watcherclient stageclient orchestrator moshiclient saturday-voice; do \
+	@for d in eval eval/router llmcore saturday-hook saturday-mayor saturday-stage saturday-thinking sync watcher inject settle watcherclient stageclient orchestrator moshiclient saturday-voice harness; do \
 		(cd $$d && go test -race ./...) || exit 1; \
 	done
 	@$(MAKE) shell-check
