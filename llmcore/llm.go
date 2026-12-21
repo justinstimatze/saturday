@@ -42,7 +42,8 @@ const (
 	// opt-in where the user has accepted some latency for fewer wrong
 	// injections. Sonnet 5.5 with the expand-v4 prompt scored 26, 23 and
 	// 25/30 on the expander backtest, against Sonnet 4.6's 24/30 on v3.
-	ExpanderModel   = "claude-sonnet-5-5"
+	// Sonnet 5.6 scored 22/30 on one v4 run, where 5.5 scored 21 the same day.
+	ExpanderModel   = "claude-sonnet-5-6"
 	SummarizerModel = "claude-haiku-5-5"
 
 	// legacyHaiku and legacyExpander are the models each cache-key prefix
@@ -93,6 +94,7 @@ type APIRequest struct {
 // writing "\n" inside the last string field until max_tokens on 6-8 of 30
 // expander calls, and the auto tool call had none in 30.
 var noForcedTool = map[string]bool{
+	"claude-sonnet-5-6": true,
 	"claude-sonnet-5-5": true,
 	"claude-opus-5-5":   true,
 	"claude-fable-5-1":  true,
