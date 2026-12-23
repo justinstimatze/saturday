@@ -275,6 +275,55 @@ func CacheKey(parts ...string) string {
 	return hex.EncodeToString(h.Sum(nil))[:16]
 }
 
+// stopSchemaFailed is the stop reason models after Claude 5.5 give a strict
+// tool call that never matched its schema. The response is a 200, and its tool
+// call can be cut short.
+const stopSchemaFailed = "schema_enforcement_failed"
+
+// postMessages sends one non-streaming Messages request.
+func postMessages(apiKey string, body []byte) (apiResponse, []byte, error) {
+	var ar apiResponse
+	httpReq, err := http.NewRequestWithContext(context.Background(), "POST", apiURL, bytes.NewReader(body))
+	if err != nil {
+		return ar, nil, err
+	}
+	httpReq.Header.Set("x-api-key", apiKey)
+	httpReq.Header.Set("anthropic-version", APIVersion)
+	httpReq.Header.Set("content-type", "application/json")
+	client := &http.Client{Timeout: 60 * time.Second}
+	resp, err := client.Do(httpReq)
+	if err != nil {
+		return ar, nil, err
+	}
+	defer resp.Body.Close()
+	respBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return ar, nil, err
+	}
+	if resp.StatusCode >= 400 {
+		return ar, nil, fmt.Errorf("api %d: %s", resp.StatusCode, string(respBody))
+	}
+	if err := json.Unmarshal(respBody, &ar); err != nil {
+		return ar, nil, fmt.Errorf("parse: %w body=%s", err, string(respBody))
+	}
+	if ar.Error != nil {
+		return ar, nil, fmt.Errorf("api error: %s — %s", ar.Error.Type, ar.Error.Message)
+	}
+	return ar, respBody, nil
+}
+
+// missingField names the first field tool's schema requires that out lacks,
+// or "" when it has them all.
+func missingField(out map[string]any, tool Tool) string {
+	required, _ := tool.InputSchema["required"].([]string)
+	for _, f := range required {
+		if _, ok := out[f]; !ok {
+			return f
+		}
+	}
+	return ""
+}
+
 // CachedCall makes a single tool-forced Messages API call and caches the
 // tool-use input under cacheDir/<cid>.json. If the cache file exists and
 // parses, the API call is skipped entirely.
@@ -286,7 +335,9 @@ func CachedCall(apiKey, model, system, userText string, tool Tool, cacheDir, cid
 	cachePath := filepath.Join(cacheDir, cid+".json")
 	if data, err := os.ReadFile(cachePath); err == nil {
 		var out map[string]any
-		if err := json.Unmarshal(data, &out); err == nil {
+		// A strict call's entry that lacks a required field is a cut-off reply
+		// cached before CachedCall checked stop_reason; ask again.
+		if err := json.Unmarshal(data, &out); err == nil && (!noForcedTool[model] || missingField(out, tool) == "") {
 			return out, nil
 		}
 	}
@@ -312,32 +363,19 @@ func CachedCall(apiKey, model, system, userText string, tool Tool, cacheDir, cid
 		req.Thinking = map[string]any{"type": "disabled"}
 	}
 	body, _ := json.Marshal(req)
-	httpReq, err := http.NewRequestWithContext(context.Background(), "POST", apiURL, bytes.NewReader(body))
+	ar, respBody, err := postMessages(apiKey, body)
+	if err == nil && ar.StopReason == stopSchemaFailed {
+		// Sending the same request again can succeed.
+		ar, respBody, err = postMessages(apiKey, body)
+	}
 	if err != nil {
 		return nil, err
 	}
-	httpReq.Header.Set("x-api-key", apiKey)
-	httpReq.Header.Set("anthropic-version", APIVersion)
-	httpReq.Header.Set("content-type", "application/json")
-	client := &http.Client{Timeout: 60 * time.Second}
-	resp, err := client.Do(httpReq)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	respBody, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("api %d: %s", resp.StatusCode, string(respBody))
-	}
-	var ar apiResponse
-	if err := json.Unmarshal(respBody, &ar); err != nil {
-		return nil, fmt.Errorf("parse: %w body=%s", err, string(respBody))
-	}
-	if ar.Error != nil {
-		return nil, fmt.Errorf("api error: %s — %s", ar.Error.Type, ar.Error.Message)
+	// These can leave a tool call with fields missing, and its input still
+	// parses. Such a reply is never returned or cached.
+	switch ar.StopReason {
+	case stopSchemaFailed, "max_tokens", "refusal":
+		return nil, fmt.Errorf("incomplete %s call (stop_reason=%s, output_tokens=%d)", tool.Name, ar.StopReason, ar.Usage.OutputTokens)
 	}
 	for _, b := range ar.Content {
 		var raw []byte
@@ -352,6 +390,9 @@ func CachedCall(apiKey, model, system, userText string, tool Tool, cacheDir, cid
 		var out map[string]any
 		if err := json.Unmarshal(raw, &out); err != nil {
 			return nil, fmt.Errorf("%w (stop_reason=%s, output_tokens=%d)", err, ar.StopReason, ar.Usage.OutputTokens)
+		}
+		if f := missingField(out, tool); noForcedTool[model] && f != "" {
+			return nil, fmt.Errorf("%s call has no %q (stop_reason=%s)", tool.Name, f, ar.StopReason)
 		}
 		pretty, _ := json.MarshalIndent(out, "", "  ")
 		_ = os.WriteFile(cachePath, pretty, 0o600)
