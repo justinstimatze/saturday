@@ -313,6 +313,61 @@ func TestCachedCallAutoToolNoCall(t *testing.T) {
 	}
 }
 
+// TestCachedCallSchemaFailure: a strict call that never matched its schema
+// comes back as a 200 whose tool input can be cut short. It is asked for once
+// more, and never returned or cached.
+func TestCachedCallSchemaFailure(t *testing.T) {
+	const bad = `{"stop_reason":"schema_enforcement_failed","content":[{"type":"tool_use","name":"t","input":{"action":"inject"}}]}`
+	const good = `{"stop_reason":"tool_use","content":[{"type":"tool_use","name":"t","input":{"action":"inject","text":"hi"}}]}`
+	tool := Tool{Name: "t", InputSchema: map[string]any{"type": "object", "required": []string{"action", "text"}}}
+	for name, c := range map[string]struct {
+		replies []string
+		wantErr bool
+	}{
+		"fails twice":       {[]string{bad, bad}, true},
+		"second try works":  {[]string{bad, good}, false},
+		"cut at max_tokens": {[]string{strings.Replace(bad, stopSchemaFailed, "max_tokens", 1)}, true},
+		"field missing":     {[]string{strings.Replace(bad, stopSchemaFailed, "tool_use", 1)}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			calls := 0
+			withFakeAPI(t, func(w http.ResponseWriter, r *http.Request) {
+				_, _ = w.Write([]byte(c.replies[min(calls, len(c.replies)-1)]))
+				calls++
+			})
+			dir := t.TempDir()
+			out, err := CachedCall("k", "claude-sonnet-5-6", "sys", "u", tool, dir, "cid")
+			if (err != nil) != c.wantErr {
+				t.Fatalf("got %v, %v", out, err)
+			}
+			if calls != len(c.replies) {
+				t.Errorf("%d calls, want %d", calls, len(c.replies))
+			}
+			_, statErr := os.Stat(filepath.Join(dir, "cid.json"))
+			if cached := statErr == nil; cached == c.wantErr {
+				t.Errorf("cached = %v", cached)
+			}
+		})
+	}
+}
+
+// TestCachedCallDropsPartialCacheEntry: a cut-off reply cached earlier is
+// asked for again instead of being served.
+func TestCachedCallDropsPartialCacheEntry(t *testing.T) {
+	withFakeAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"stop_reason":"tool_use","content":[{"type":"tool_use","name":"t","input":{"action":"ask","text":"which?"}}]}`))
+	})
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "cid.json"), []byte(`{"action":"inject"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tool := Tool{Name: "t", InputSchema: map[string]any{"type": "object", "required": []string{"action", "text"}}}
+	out, err := CachedCall("k", "claude-sonnet-5-6", "sys", "u", tool, dir, "cid")
+	if err != nil || out["text"] != "which?" {
+		t.Fatalf("got %v, %v", out, err)
+	}
+}
+
 // TestCachedCallStreamingThinkingOff: a model that thinks by default gets
 // thinking disabled on the streaming path too, since its forced tool call
 // can't run with thinking on.
