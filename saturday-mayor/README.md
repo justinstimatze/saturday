@@ -85,9 +85,10 @@ For each accepted inject, mayor walks paths in this order:
 
 1. **tmux send-keys (preferred).** Mayor walks `tmux list-panes -aF
    '#{pane_id} #{pane_pid}'`, descends each pane's process tree via
-   `/proc/<pid>/task/<pid>/children`, finds claude processes, matches
-   on cwd. If a pane hosts a claude in the target session's cwd, mayor
-   types the expanded prompt + Enter into that pane via two
+   `/proc/<pid>/task/<pid>/children`, finds claude processes, and
+   reads which session each is on from `~/.claude/sessions/<pid>.json`.
+   cwd is used only for a claude with no such record, and only if a
+   single pane matches. If a pane hosts the target session, mayor types the expanded prompt + Enter into that pane via two
    `tmux send-keys` calls (`-l <text>` then `Enter`). The live claude
    handles it natively: full scrollback, permissions inherit, no
    autocompact-divert risk, no orphan turns. Requires the target

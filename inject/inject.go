@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -28,32 +29,31 @@ import (
 
 // --- tmux pane discovery ---
 
-// FindTmuxPane locates the tmux pane_id (e.g. "%5") whose pane process tree
-// contains a `claude` process running in wantCwd. Returns "" if no tmux
-// server is running, no matching pane exists, or wantCwd is empty.
+// FindTmuxPane locates the tmux pane_id (e.g. "%5") whose process tree holds
+// the live `claude` running sessionID. Returns "" if no tmux server is
+// running or no pane can be tied to that session.
 //
-// Discovery: `tmux list-panes -aF '#{pane_id} #{pane_pid}'` enumerates
-// every pane across every session/window/server. For each pane_pid, BFS
-// through descendants via /proc/<pid>/task/<pid>/children and check each
-// process's argv[0] for "claude" (the CLI is a Node binary but argv[0] is
-// the wrapper script's filename). Once a claude is found, read its
-// /proc/<pid>/cwd and match against wantCwd.
+// Discovery: `tmux list-panes -aF '#{pane_id} #{pane_pid}'` enumerates every
+// pane across every session/window/server. For each pane_pid, BFS through
+// descendants via /proc/<pid>/task/<pid>/children to the claude process, then
+// read which session it is running from Claude Code's own record of it (see
+// liveSessionID). choosePane decides which pane that makes the target.
 //
 // Cost: one tmux call + ~tens of /proc reads per inject. Negligible.
-func FindTmuxPane(wantCwd string) string {
-	if wantCwd == "" {
+func FindTmuxPane(sessionID, wantCwd string) string {
+	if sessionID == "" && wantCwd == "" {
 		return ""
 	}
 	out, err := exec.Command("tmux", "list-panes", "-aF", "#{pane_id} #{pane_pid}").Output()
 	if err != nil {
 		return "" // no tmux server, or tmux not installed
 	}
+	var panes []claudePane
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 		parts := strings.Fields(line)
 		if len(parts) != 2 {
 			continue
 		}
-		paneID := parts[0]
 		panePid, err := strconv.Atoi(parts[1])
 		if err != nil {
 			continue
@@ -62,15 +62,67 @@ func FindTmuxPane(wantCwd string) string {
 		if claudePid == 0 {
 			continue
 		}
-		cwd, err := os.Readlink(fmt.Sprintf("/proc/%d/cwd", claudePid))
-		if err != nil {
-			continue
+		cwd, _ := os.Readlink(fmt.Sprintf("/proc/%d/cwd", claudePid))
+		panes = append(panes, claudePane{id: parts[0], sessionID: liveSessionID(claudePid), cwd: cwd})
+	}
+	return choosePane(panes, sessionID, wantCwd)
+}
+
+// claudePane is one tmux pane with a live claude in it. sessionID is "" when
+// Claude Code left no record of which session the process is running.
+type claudePane struct {
+	id, sessionID, cwd string
+}
+
+// choosePane picks the pane running sessionID. The session id decides
+// whenever it is known: several sessions can share a cwd, and the cwd a
+// transcript records moves with the session's shell while the process's own
+// doesn't. cwd is only a fallback for panes whose session is unknown, and
+// only when exactly one matches, because typing a prompt into the wrong
+// session is worse than taking the caller's no-pane path.
+func choosePane(panes []claudePane, sessionID, wantCwd string) string {
+	byCwd, matches := "", 0
+	for _, p := range panes {
+		if p.sessionID != "" && sessionID != "" {
+			if p.sessionID == sessionID {
+				return p.id
+			}
+			continue // known to be some other session
 		}
-		if cwd == wantCwd {
-			return paneID
+		if wantCwd != "" && p.cwd == wantCwd {
+			byCwd = p.id
+			matches++
 		}
 	}
+	if matches == 1 {
+		return byCwd
+	}
 	return ""
+}
+
+// liveSessionID reads the session a running claude process is on from Claude
+// Code's per-process record, <config dir>/sessions/<pid>.json. The record is
+// undocumented and older versions don't write it, so any miss is "unknown".
+func liveSessionID(pid int) string {
+	dir := os.Getenv("CLAUDE_CONFIG_DIR")
+	if dir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return ""
+		}
+		dir = filepath.Join(home, ".claude")
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "sessions", strconv.Itoa(pid)+".json")) //nolint:gosec // the user's own config dir
+	if err != nil {
+		return ""
+	}
+	var rec struct {
+		SessionID string `json:"sessionId"`
+	}
+	if json.Unmarshal(data, &rec) != nil {
+		return ""
+	}
+	return rec.SessionID
 }
 
 // findClaudeDescendant BFS-walks process descendants of root, returning the

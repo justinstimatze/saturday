@@ -6,6 +6,13 @@ git tags. v0.4.0 is the first tag and covers everything since V0.3.1
 
 ## Unreleased
 
+### Voice injection
+
+- An utterance goes to the pane running the session it was routed to. Before,
+  the pane was picked by working directory, so with two sessions in one
+  directory it could be typed into the wrong one, and a session whose shell had
+  changed directory wasn't found at all.
+
 ### harness (new)
 
 - `harness/`: the in-process `Harness` interface (inject, observe normalized

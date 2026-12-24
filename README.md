@@ -66,7 +66,7 @@ The `would you kindly` prefix opts this one utterance into expand mode
 ← utt (expand, narrate=auto) would you kindly check the failing test in lucida
 → route: lucida (conf=0.93) — name match + recent vitest run in last_assistant_text
 → Saturday → lucida (conf=0.88): "Re-run the lucida test suite and identify the single failing case. Report the test name, its file, and the first 5 lines of its assertion output."
-  ↳ found tmux pane %12 for cwd=/home/dev/code/lucida; using tmux send-keys
+  ↳ found tmux pane %12 for session 3f2a91c4; using tmux send-keys
   ↳ injected via tmux send-keys (live pane handles)
 ```
 

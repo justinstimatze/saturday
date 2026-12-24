@@ -708,8 +708,8 @@ func (o *Orchestrator) commitInject(target watcherclient.SessionEntry, text, nar
 	// 1. Target's claude is running in a tmux pane → tmux send-keys.
 	// 2. No tmux pane, JSONL post-compact size > threshold → direct-write user turn.
 	// 3. Else → headless `claude --resume --print`.
-	if paneID := inject.FindTmuxPane(target.State.Cwd); paneID != "" {
-		fmt.Fprintf(os.Stderr, "  ↳ found tmux pane %s for cwd=%s; using tmux send-keys\n", paneID, target.State.Cwd)
+	if paneID := inject.FindTmuxPane(target.State.SessionID, target.State.Cwd); paneID != "" {
+		fmt.Fprintf(os.Stderr, "  ↳ found tmux pane %s for session %s; using tmux send-keys\n", paneID, head(target.State.SessionID, 8))
 		if err := inject.ViaTmux(paneID, text); err != nil {
 			return fmt.Errorf("tmux send-keys: %w", err)
 		}
@@ -730,7 +730,7 @@ func (o *Orchestrator) commitInject(target watcherclient.SessionEntry, text, nar
 		})
 		return nil
 	}
-	fmt.Fprintln(os.Stderr, "  ↳ no tmux pane found for target cwd; using JSONL fallback path")
+	fmt.Fprintln(os.Stderr, "  ↳ no tmux pane found for target session; using JSONL fallback path")
 	if o.cfg.InjectDirectTokens > 0 && target.JSONLPath != "" {
 		est, err := inject.TokensSinceLastCompact(target.JSONLPath)
 		if err != nil {
