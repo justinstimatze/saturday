@@ -6,6 +6,22 @@ git tags. v0.4.0 is the first tag and covers everything since V0.3.1
 
 ## Unreleased
 
+### Voice injection
+
+- An utterance goes to the pane running the session it was routed to. Before,
+  the pane was picked by working directory, so with two sessions in one
+  directory it could be typed into the wrong one, and a session whose shell had
+  changed directory wasn't found at all. A pane whose claude is suspended, or
+  whose session record can't be trusted, is left alone.
+- An utterance sent while the session is busy gets its spoken completion
+  report. Claude Code records a queued prompt differently, and the tracker
+  never saw it.
+- The router and expander see the last thing you said as the last user turn,
+  including a queued prompt. Before, it was often a compaction summary, a hook's
+  output or a background task notice.
+- The watcher no longer loses a transcript line that was half written when it
+  looked.
+
 ### harness (new)
 
 - `harness/`: the in-process `Harness` interface (inject, observe normalized

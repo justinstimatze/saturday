@@ -21,7 +21,6 @@ package main
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -35,6 +34,7 @@ import (
 	"os/signal"
 	"os/user"
 	"path/filepath"
+	"regexp"
 	"runtime/debug"
 	"sort"
 	"strings"
@@ -89,6 +89,22 @@ type Event struct {
 	SessionID string          `json:"sessionId,omitempty"`
 	Cwd       string          `json:"cwd,omitempty"`
 	Message   json.RawMessage `json:"message"`
+
+	// Who wrote a user record; see humanTurn.
+	IsMeta           bool            `json:"isMeta,omitempty"`
+	IsCompactSummary bool            `json:"isCompactSummary,omitempty"`
+	Origin           json.RawMessage `json:"origin,omitempty"`
+	Attachment       json.RawMessage `json:"attachment,omitempty"`
+}
+
+// queuedCommand is the attachment Claude Code writes for a prompt sent while
+// the session was mid-turn, usually with no user record for the same text.
+type queuedCommand struct {
+	Type        string          `json:"type"`
+	CommandMode string          `json:"commandMode"`
+	Prompt      json.RawMessage `json:"prompt"`
+	IsMeta      bool            `json:"isMeta"`
+	Origin      json.RawMessage `json:"origin"`
 }
 
 type Message struct {
@@ -196,11 +212,87 @@ func decodeProjectName(encodedDir, homePrefix string) string {
 	return trailing
 }
 
-func applyMessageToState(st *State, etype string, msg Message) {
+// applyEvent folds one transcript record into st.
+func applyEvent(st *State, e Event) {
+	if e.SessionID != "" {
+		st.SessionID = e.SessionID
+	}
+	if e.Cwd != "" {
+		st.Cwd = e.Cwd
+	}
+	if e.Type == "attachment" {
+		var q queuedCommand
+		if json.Unmarshal(e.Attachment, &q) == nil && q.Type == "queued_command" &&
+			q.CommandMode == "prompt" && !q.IsMeta && humanOrigin(q.Origin) {
+			applyMessageToState(st, "user", Message{Content: q.Prompt}, true)
+		}
+		return
+	}
+	if len(e.Message) == 0 {
+		return
+	}
+	var msg Message
+	if json.Unmarshal(e.Message, &msg) == nil {
+		human := !e.IsMeta && !e.IsCompactSummary && humanOrigin(e.Origin)
+		applyMessageToState(st, e.Type, msg, human)
+	}
+}
+
+// humanOrigin reports whether a record's origin allows it to be something the
+// user said. Claude Code marks prompts from plugins, peer sessions and
+// background tasks with their own origin.kind; older records have none. A
+// plugin that holds a typed prompt and sends it on sets asUser, and that text
+// is still the user's.
+func humanOrigin(raw json.RawMessage) bool {
+	var o struct {
+		Kind   string `json:"kind"`
+		AsUser bool   `json:"asUser"`
+	}
+	if json.Unmarshal(raw, &o) != nil {
+		return true
+	}
+	return o.Kind == "" || o.Kind == "human" || o.AsUser
+}
+
+// machineTextPrefixes open user-role text that Claude Code writes itself,
+// in records that carry no other sign of it.
+var machineTextPrefixes = []string{
+	"<command-", "<local-command-", "<task-notification>", "<system-reminder>",
+	"<bash-", "[Request interrupted by user",
+}
+
+// slashCommand matches the record of a slash command. Its arguments are the
+// user's own words; a command without any says nothing worth routing on.
+var slashCommand = regexp.MustCompile(`(?s)^<command-(?:name|message)>.*?<command-args>(.*)</command-args>`)
+var slashCommandName = regexp.MustCompile(`<command-name>/?([^<]*)</command-name>`)
+
+func setUserTurn(st *State, text string) {
+	t := strings.TrimSpace(text)
+	if t == "" {
+		return
+	}
+	if m := slashCommand.FindStringSubmatch(t); m != nil {
+		args, name := strings.TrimSpace(m[1]), slashCommandName.FindStringSubmatch(t)
+		if args != "" && name != nil {
+			st.LastUserTurn = head("/"+name[1]+" "+args, 500)
+		}
+		return
+	}
+	for _, p := range machineTextPrefixes {
+		if strings.HasPrefix(t, p) {
+			return
+		}
+	}
+	st.LastUserTurn = head(text, 500)
+}
+
+// applyMessageToState folds one message into st. human=false keeps text the
+// user didn't write out of LastUserTurn; tool results count either way.
+func applyMessageToState(st *State, etype string, msg Message, human bool) {
 	var asString string
 	if err := json.Unmarshal(msg.Content, &asString); err == nil {
-		if etype == "user" {
-			st.LastUserTurn = head(asString, 500)
+		if etype == "user" && human {
+			setUserTurn(st, asString)
 		}
 		return
 	}
@@ -210,19 +302,21 @@ func applyMessageToState(st *State, etype string, msg Message) {
 	}
 	switch etype {
 	case "user":
-		applyUserBlocks(st, blocks)
+		applyUserBlocks(st, blocks, human)
 	case "assistant":
 		applyAssistantBlocks(st, blocks)
 	}
 }
 
-func applyUserBlocks(st *State, blocks []ContentBlock) {
+func applyUserBlocks(st *State, blocks []ContentBlock, human bool) {
 	for _, b := range blocks {
 		switch b.Type {
 		case "tool_result":
 			st.LastToolResultTail = extractToolResultTail(b.Content)
 		case "text":
-			st.LastUserTurn = head(b.Text, 500)
+			if human {
+				setUserTurn(st, b.Text)
+			}
 		}
 	}
 }
@@ -391,18 +485,7 @@ func (w *Watcher) processFile(path, project string, info os.FileInfo, initial bo
 
 	w.mu.Lock()
 	for _, e := range events {
-		if e.SessionID != "" {
-			entry.State.SessionID = e.SessionID
-		}
-		if e.Cwd != "" {
-			entry.State.Cwd = e.Cwd
-		}
-		if len(e.Message) > 0 {
-			var msg Message
-			if err := json.Unmarshal(e.Message, &msg); err == nil {
-				applyMessageToState(&entry.State, e.Type, msg)
-			}
-		}
+		applyEvent(&entry.State, e)
 	}
 	entry.EventsSeen += len(events)
 	entry.LastEventAt = info.ModTime()
@@ -415,6 +498,9 @@ func (w *Watcher) processFile(path, project string, info os.FileInfo, initial bo
 	}
 }
 
+// readEventsFrom parses the complete lines after offset and returns the
+// offset just past the last of them. A line still being written has no
+// newline yet, so it is left for the next poll.
 func readEventsFrom(path string, offset int64) ([]Event, int64) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -424,22 +510,19 @@ func readEventsFrom(path string, offset int64) ([]Event, int64) {
 	if _, err := f.Seek(offset, 0); err != nil {
 		return nil, offset
 	}
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
+	r := bufio.NewReaderSize(f, 64*1024)
 	var events []Event
-	for scanner.Scan() {
-		line := bytes.TrimSpace(scanner.Bytes())
-		if len(line) == 0 {
-			continue
+	for {
+		line, err := r.ReadBytes('\n')
+		if err != nil {
+			return events, offset
 		}
+		offset += int64(len(line))
 		var e Event
-		if err := json.Unmarshal(line, &e); err != nil {
-			continue
+		if json.Unmarshal(line, &e) == nil {
+			events = append(events, e)
 		}
-		events = append(events, e)
 	}
-	pos, _ := f.Seek(0, 1)
-	return events, pos
 }
 
 // prune removes sessions whose JSONL is gone or whose last activity
