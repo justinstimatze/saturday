@@ -35,9 +35,9 @@ import (
 //
 // Discovery: `tmux list-panes -aF '#{pane_id} #{pane_pid}'` enumerates every
 // pane across every session/window/server. For each pane_pid, BFS through
-// descendants via /proc/<pid>/task/<pid>/children to the claude process, then
+// descendants via /proc/<pid>/task/<pid>/children to the claude process and
 // read which session it is running from Claude Code's own record of it (see
-// liveSessionID). choosePane decides which pane that makes the target.
+// inspectPane). choosePane decides which pane that makes the target.
 //
 // Cost: one tmux call + ~tens of /proc reads per inject. Negligible.
 func FindTmuxPane(sessionID, wantCwd string) string {
@@ -49,21 +49,22 @@ func FindTmuxPane(sessionID, wantCwd string) string {
 		return "" // no tmux server, or tmux not installed
 	}
 	var panes []claudePane
+	seen := map[string]bool{}
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 		parts := strings.Fields(line)
-		if len(parts) != 2 {
+		// Grouped sessions and linked windows list the same pane twice.
+		if len(parts) != 2 || seen[parts[0]] {
 			continue
 		}
+		seen[parts[0]] = true
 		panePid, err := strconv.Atoi(parts[1])
 		if err != nil {
 			continue
 		}
-		claudePid := findClaudeDescendant(panePid)
-		if claudePid == 0 {
-			continue
+		if p, ok := inspectPane(panePid); ok {
+			p.id = parts[0]
+			panes = append(panes, p)
 		}
-		cwd, _ := os.Readlink(fmt.Sprintf("/proc/%d/cwd", claudePid))
-		panes = append(panes, claudePane{id: parts[0], sessionID: liveSessionID(claudePid), cwd: cwd})
 	}
 	return choosePane(panes, sessionID, wantCwd)
 }
@@ -100,37 +101,20 @@ func choosePane(panes []claudePane, sessionID, wantCwd string) string {
 	return ""
 }
 
-// liveSessionID reads the session a running claude process is on from Claude
-// Code's per-process record, <config dir>/sessions/<pid>.json. The record is
-// undocumented and older versions don't write it, so any miss is "unknown".
-func liveSessionID(pid int) string {
-	dir := os.Getenv("CLAUDE_CONFIG_DIR")
-	if dir == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return ""
-		}
-		dir = filepath.Join(home, ".claude")
-	}
-	data, err := os.ReadFile(filepath.Join(dir, "sessions", strconv.Itoa(pid)+".json")) //nolint:gosec // the user's own config dir
-	if err != nil {
-		return ""
-	}
-	var rec struct {
-		SessionID string `json:"sessionId"`
-	}
-	if json.Unmarshal(data, &rec) != nil {
-		return ""
-	}
-	return rec.SessionID
-}
-
-// findClaudeDescendant BFS-walks process descendants of root, returning the
-// pid of the first one whose argv contains a "claude" binary. Bounded to
-// 200 visited processes so a runaway parent tree can't hang us.
-func findClaudeDescendant(root int) int {
+// inspectPane looks for the claude a pane is showing, in the process tree
+// under root. A process with a session record of its own is the answer. A
+// process that only looks like claude is the fallback, with no session id: it
+// may be a wrapper, so the search goes on below it. ok is false if there is
+// neither, or if a claude's record can't be trusted.
+//
+// Only foreground processes count. Text typed at a suspended claude goes to
+// the shell, or to whatever is running in front of it.
+//
+// Bounded to 200 visited processes so a runaway parent tree can't hang us.
+func inspectPane(root int) (pane claudePane, ok bool) {
 	queue := []int{root}
 	visited := make(map[int]bool, 32)
+	doubtful := false
 	for len(queue) > 0 && len(visited) < 200 {
 		cur := queue[0]
 		queue = queue[1:]
@@ -138,18 +122,94 @@ func findClaudeDescendant(root int) int {
 			continue
 		}
 		visited[cur] = true
-		cmdline, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", cur))
-		if err == nil {
-			args := strings.Split(string(cmdline), "\x00")
-			for _, a := range args {
-				if a == "claude" || strings.HasSuffix(a, "/claude") {
-					return cur
-				}
+		queue = append(queue, readChildPIDs(cur)...)
+		start, foreground := procStat(cur)
+		if !foreground {
+			continue
+		}
+		sessionID, found := liveSessionID(cur, start)
+		if sessionID != "" {
+			return claudePane{sessionID: sessionID, cwd: procCwd(cur)}, true
+		}
+		if !looksLikeClaude(cur) {
+			continue
+		}
+		doubtful = doubtful || found
+		if !ok {
+			pane, ok = claudePane{cwd: procCwd(cur)}, true
+		}
+	}
+	return pane, ok && !doubtful
+}
+
+// liveSessionID reads the session a running claude process is on from Claude
+// Code's per-process record, <config dir>/sessions/<pid>.json. The record is
+// undocumented and older versions don't write it. found with no id means
+// there is a record but it is half-written, or an earlier process with the
+// same pid left it: its start time must match the live process's.
+func liveSessionID(pid int, start string) (sessionID string, found bool) {
+	dir := os.Getenv("CLAUDE_CONFIG_DIR")
+	if dir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", false
+		}
+		dir = filepath.Join(home, ".claude")
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "sessions", strconv.Itoa(pid)+".json")) //nolint:gosec // the user's own config dir
+	if err != nil {
+		return "", !os.IsNotExist(err)
+	}
+	var rec struct {
+		SessionID string `json:"sessionId"`
+		ProcStart string `json:"procStart"`
+	}
+	if json.Unmarshal(data, &rec) != nil || start == "" || rec.ProcStart != start {
+		return "", true
+	}
+	return rec.SessionID, true
+}
+
+// procStat returns a process's start time (clock ticks since boot, as the
+// kernel prints it) and whether it is in its terminal's foreground group.
+func procStat(pid int) (start string, foreground bool) {
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		return "", false
+	}
+	// Field 2 is the command name in parentheses and may hold spaces, so
+	// count from the last ")": fields 5, 8 and 22 of proc_pid_stat(5).
+	f := strings.Fields(string(data[bytes.LastIndexByte(data, ')')+1:]))
+	if len(f) < 20 {
+		return "", false
+	}
+	return f[19], f[2] == f[5]
+}
+
+func procCwd(pid int) string {
+	cwd, _ := os.Readlink(fmt.Sprintf("/proc/%d/cwd", pid))
+	return cwd
+}
+
+// looksLikeClaude reports whether pid was started as `claude`, directly or
+// as a script run by node, bun or a shell.
+func looksLikeClaude(pid int) bool {
+	cmdline, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
+	if err != nil {
+		return false
+	}
+	args := strings.Split(string(cmdline), "\x00")
+	switch filepath.Base(args[0]) {
+	case "claude":
+		return true
+	case "node", "bun", "sh", "bash", "zsh":
+		for _, a := range args[1:] {
+			if !strings.HasPrefix(a, "-") {
+				return filepath.Base(a) == "claude"
 			}
 		}
-		queue = append(queue, readChildPIDs(cur)...)
 	}
-	return 0
+	return false
 }
 
 // readChildPIDs returns the immediate child pids of pid, via the procfs
