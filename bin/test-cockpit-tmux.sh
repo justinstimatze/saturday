@@ -13,9 +13,11 @@ fi
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 cockpit="$here/saturday-cockpit"
-fixture="$(cd "$(mktemp -d)" && pwd -P)"
+# Stop if either mktemp fails. An empty TMUX_TMPDIR means the default socket,
+# and the kill-server below would take down the real cockpit.
+fixture="$(mktemp -d)" && fixture="$(cd "$fixture" && pwd -P)" || exit 1
 # a unix socket path must fit in 108 bytes, so the socket dir is short
-sock="$(mktemp -d /tmp/cockpit-test.XXXXXX)"
+sock="$(mktemp -d /tmp/cockpit-test.XXXXXX)" || exit 1
 export HOME="$fixture/home" XDG_STATE_HOME="$fixture/state" TMUX_TMPDIR="$sock"
 export COCKPIT=cc-test COCKPIT_RESUME_PROMPT=''
 unset TMUX TMUX_PANE
