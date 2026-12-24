@@ -89,6 +89,22 @@ type Event struct {
 	SessionID string          `json:"sessionId,omitempty"`
 	Cwd       string          `json:"cwd,omitempty"`
 	Message   json.RawMessage `json:"message"`
+
+	// Who wrote a user record; see humanTurn.
+	IsMeta           bool            `json:"isMeta,omitempty"`
+	IsCompactSummary bool            `json:"isCompactSummary,omitempty"`
+	Origin           json.RawMessage `json:"origin,omitempty"`
+	Attachment       json.RawMessage `json:"attachment,omitempty"`
+}
+
+// queuedCommand is the attachment Claude Code writes for a prompt sent while
+// the session was mid-turn, usually with no user record for the same text.
+type queuedCommand struct {
+	Type        string          `json:"type"`
+	CommandMode string          `json:"commandMode"`
+	Prompt      json.RawMessage `json:"prompt"`
+	IsMeta      bool            `json:"isMeta"`
+	Origin      json.RawMessage `json:"origin"`
 }
 
 type Message struct {
@@ -196,11 +212,75 @@ func decodeProjectName(encodedDir, homePrefix string) string {
 	return trailing
 }
 
-func applyMessageToState(st *State, etype string, msg Message) {
+// applyEvent folds one transcript record into st.
+func applyEvent(st *State, e Event) {
+	if e.SessionID != "" {
+		st.SessionID = e.SessionID
+	}
+	if e.Cwd != "" {
+		st.Cwd = e.Cwd
+	}
+	if e.Type == "attachment" {
+		var q queuedCommand
+		if json.Unmarshal(e.Attachment, &q) == nil && q.Type == "queued_command" &&
+			q.CommandMode == "prompt" && !q.IsMeta && humanOrigin(q.Origin) {
+			applyMessageToState(st, "user", Message{Content: q.Prompt}, true)
+		}
+		return
+	}
+	if len(e.Message) == 0 {
+		return
+	}
+	var msg Message
+	if json.Unmarshal(e.Message, &msg) == nil {
+		human := !e.IsMeta && !e.IsCompactSummary && humanOrigin(e.Origin)
+		applyMessageToState(st, e.Type, msg, human)
+	}
+}
+
+// humanOrigin reports whether a record's origin allows it to be something the
+// user said. Claude Code marks prompts from plugins, peer sessions and
+// background tasks with their own origin.kind; older records have none. A
+// plugin that holds a typed prompt and sends it on sets asUser, and that text
+// is still the user's.
+func humanOrigin(raw json.RawMessage) bool {
+	var o struct {
+		Kind   string `json:"kind"`
+		AsUser bool   `json:"asUser"`
+	}
+	if json.Unmarshal(raw, &o) != nil {
+		return true
+	}
+	return o.Kind == "" || o.Kind == "human" || o.AsUser
+}
+
+// machineTextPrefixes open user-role text that Claude Code writes itself,
+// in records that carry no other sign of it.
+var machineTextPrefixes = []string{
+	"<command-", "<local-command-", "<task-notification>", "<system-reminder>",
+	"[Request interrupted by user",
+}
+
+func setUserTurn(st *State, text string) {
+	t := strings.TrimSpace(text)
+	if t == "" {
+		return
+	}
+	for _, p := range machineTextPrefixes {
+		if strings.HasPrefix(t, p) {
+			return
+		}
+	}
+	st.LastUserTurn = head(text, 500)
+}
+
+// applyMessageToState folds one message into st. human=false keeps text the
+// user didn't write out of LastUserTurn; tool results count either way.
+func applyMessageToState(st *State, etype string, msg Message, human bool) {
 	var asString string
 	if err := json.Unmarshal(msg.Content, &asString); err == nil {
-		if etype == "user" {
-			st.LastUserTurn = head(asString, 500)
+		if etype == "user" && human {
+			setUserTurn(st, asString)
 		}
 		return
 	}
@@ -210,19 +290,21 @@ func applyMessageToState(st *State, etype string, msg Message) {
 	}
 	switch etype {
 	case "user":
-		applyUserBlocks(st, blocks)
+		applyUserBlocks(st, blocks, human)
 	case "assistant":
 		applyAssistantBlocks(st, blocks)
 	}
 }
 
-func applyUserBlocks(st *State, blocks []ContentBlock) {
+func applyUserBlocks(st *State, blocks []ContentBlock, human bool) {
 	for _, b := range blocks {
 		switch b.Type {
 		case "tool_result":
 			st.LastToolResultTail = extractToolResultTail(b.Content)
 		case "text":
-			st.LastUserTurn = head(b.Text, 500)
+			if human {
+				setUserTurn(st, b.Text)
+			}
 		}
 	}
 }
@@ -391,18 +473,7 @@ func (w *Watcher) processFile(path, project string, info os.FileInfo, initial bo
 
 	w.mu.Lock()
 	for _, e := range events {
-		if e.SessionID != "" {
-			entry.State.SessionID = e.SessionID
-		}
-		if e.Cwd != "" {
-			entry.State.Cwd = e.Cwd
-		}
-		if len(e.Message) > 0 {
-			var msg Message
-			if err := json.Unmarshal(e.Message, &msg); err == nil {
-				applyMessageToState(&entry.State, e.Type, msg)
-			}
-		}
+		applyEvent(&entry.State, e)
 	}
 	entry.EventsSeen += len(events)
 	entry.LastEventAt = info.ModTime()

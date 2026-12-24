@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+)
 
 func TestEncodedHomePrefix(t *testing.T) {
 	cases := []struct {
@@ -45,4 +48,52 @@ func TestDecodeProjectName(t *testing.T) {
 			t.Errorf("decodeProjectName(%q, %q) = %q, want %q", c.encoded, c.homePrefix, got, c.want)
 		}
 	}
+}
+
+func TestLastUserTurnIsTheUsers(t *testing.T) {
+	const typed = `{"type":"user","message":{"role":"user","content":"fix the parser"}}`
+	cases := []struct {
+		name, record, want string
+	}{
+		{"typed prompt", `{"type":"user","origin":{"kind":"human"},"message":{"content":"now the lexer"}}`, "now the lexer"},
+		{"typed prompt with an image", `{"type":"user","message":{"content":[{"type":"image"},{"type":"text","text":"like this"}]}}`, "like this"},
+		{"prompt queued mid-turn", `{"type":"attachment","attachment":{"type":"queued_command","commandMode":"prompt","origin":{"kind":"human"},"prompt":"and add a test"}}`, "and add a test"},
+		{"compaction summary", `{"type":"user","isCompactSummary":true,"message":{"content":"This session is being continued"}}`, "fix the parser"},
+		{"meta record", `{"type":"user","isMeta":true,"message":{"content":"hook output"}}`, "fix the parser"},
+		{"plugin prompt", `{"type":"user","origin":{"kind":"plugin"},"message":{"content":"status?"}}`, "fix the parser"},
+		{"typed prompt a plugin held and sent on", `{"type":"user","origin":{"kind":"plugin","name":"x","asUser":true},"message":{"content":"yes"}}`, "yes"},
+		{"background task notice", `{"type":"user","origin":{"kind":"task-notification"},"message":{"content":"<task-notification>done"}}`, "fix the parser"},
+		{"slash command", `{"type":"user","message":{"content":"<command-name>/compact</command-name>"}}`, "fix the parser"},
+		{"interrupt marker", `{"type":"user","message":{"content":[{"type":"text","text":"[Request interrupted by user]"}]}}`, "fix the parser"},
+		{"queued background task notice", `{"type":"attachment","attachment":{"type":"queued_command","commandMode":"task-notification","prompt":"done"}}`, "fix the parser"},
+		{"queued peer message", `{"type":"attachment","attachment":{"type":"queued_command","commandMode":"prompt","origin":{"kind":"peer"},"prompt":"hi"}}`, "fix the parser"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var st State
+			for _, line := range []string{typed, c.record} {
+				var e Event
+				if err := json.Unmarshal([]byte(line), &e); err != nil {
+					t.Fatal(err)
+				}
+				applyEvent(&st, e)
+			}
+			if st.LastUserTurn != c.want {
+				t.Errorf("LastUserTurn = %q, want %q", st.LastUserTurn, c.want)
+			}
+		})
+	}
+
+	t.Run("a tool result in a non-human record still counts", func(t *testing.T) {
+		var e Event
+		line := `{"type":"user","isMeta":true,"message":{"content":[{"type":"tool_result","content":"3 passed"}]}}`
+		if err := json.Unmarshal([]byte(line), &e); err != nil {
+			t.Fatal(err)
+		}
+		var st State
+		applyEvent(&st, e)
+		if st.LastToolResultTail != "3 passed" {
+			t.Errorf("LastToolResultTail = %q", st.LastToolResultTail)
+		}
+	})
 }

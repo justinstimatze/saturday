@@ -70,7 +70,9 @@ func FileSize(path string) (int64, error) {
 //
 // CC stores actual user input as message.content="<string>"; tool_results
 // arrive as content=[{"type":"tool_result",...}]. Only string-form user
-// content is matched — tool_results never carry injectText anyway.
+// content is matched — tool_results never carry injectText anyway. A prompt
+// sent while the session is mid-turn is stored differently, as an attachment
+// record of type queued_command, usually with no user record at all.
 //
 // fromOff is the JSONL size at the moment the inject went out. json.Valid
 // drops any partial line the scan lands in mid-record.
@@ -123,6 +125,25 @@ func AssistantTextAfterInject(jsonlPath string, fromOff int64, injectText string
 				lastAssistantLine = nil
 			}
 			continue
+		}
+		if bytes.Contains(line, []byte(`"queued_command"`)) {
+			var ev struct {
+				Type       string `json:"type"`
+				Attachment struct {
+					Type   string          `json:"type"`
+					Prompt json.RawMessage `json:"prompt"`
+				} `json:"attachment"`
+			}
+			if json.Unmarshal(line, &ev) == nil && ev.Type == "attachment" {
+				var s string
+				if ev.Attachment.Type == "queued_command" &&
+					json.Unmarshal(ev.Attachment.Prompt, &s) == nil &&
+					strings.Contains(strings.ToLower(s), needle) {
+					userSeen = true
+					lastAssistantLine = nil
+				}
+				continue
+			}
 		}
 		if !userSeen {
 			continue
