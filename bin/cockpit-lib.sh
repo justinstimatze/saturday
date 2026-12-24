@@ -288,6 +288,40 @@ parent_pid() {
     printf '%s\n' "$s"
 }
 
+# bg_shells <pid> reads `ps -eo pid=,ppid=,sid=,args=` on stdin and says what
+# the claude process <pid> has running in the background: "watch" when every
+# background shell only waits on MCP Dispatch's dispatch-wait, "job" when any
+# runs something else, nothing when none can be seen. Claude Code starts each
+# background shell as a child leading a session of its own; its MCP servers
+# stay in claude's. A shell is judged by what it is running now, the leaves
+# of its process tree, not by its command text.
+bg_shells() {
+    awk -v root="$1" '
+        function base(p) { sub(/.*\//, "", p); return p }
+        function is_watch(p,    w, n, i) {
+            n = split(args[p], w, " ")
+            i = 1
+            if (base(w[1]) ~ /^python[0-9.]*$/) for (i = 2; i < n && w[i] ~ /^-/; i++);
+            return base(w[i]) == "dispatch-wait"
+        }
+        function has_job(p,    k, n, i) {
+            if (is_watch(p)) return 0
+            n = split(kids[p], k, " ")
+            for (i = 1; i <= n; i++) if (has_job(k[i])) return 1
+            return n == 0
+        }
+        /<defunct>/ { next }
+        {
+            pid = $1; kids[$2] = kids[$2] " " pid
+            if ($2 == root && $3 == pid) shells[pid] = 1
+            sub(/^ *[0-9]+ +[0-9]+ +[0-9]+ +/, ""); args[pid] = $0
+        }
+        END {
+            for (s in shells) { out = "watch"; if (has_job(s)) { out = "job"; break } }
+            if (out) print out
+        }'
+}
+
 # deaf_mail_panes reads `dispatch-status` (MCP Dispatch's relay snapshot) on
 # stdin and prints "<pane pid> <unread>" for each agent that has unread mail
 # and no message watch armed: mail nothing will wake it for. An agent's pid

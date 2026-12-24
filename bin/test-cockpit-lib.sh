@@ -216,6 +216,21 @@ status_out='live agents: 3
 same "deaf_mail_panes: walks a deaf agent up to its pane" \
     "$(COCKPIT_PROC_ROOT="$ds/proc" deaf_mail_panes 900 333 <<< "$status_out")" "900 2"
 same "parent_pid: a comm with a space" "$(COCKPIT_PROC_ROOT="$ds/proc" parent_pid 602)" "1"
+# claude 900 has an MCP server in its own session, plus the processes on stdin
+bgsh() { { printf '  900   1   900 claude --model x\n  901 900   900 python3 /x/server.py\n'; cat; } | bg_shells 900; }
+watch_sh='  910 900   910 bash -c eval /x/bin/dispatch-wait
+  911 910   910 python3 /x/bin/dispatch-wait'
+same "bg_shells: no background shell" "$(bgsh < /dev/null)" ""
+same "bg_shells: only a message watch" "$(bgsh <<< "$watch_sh")" "watch"
+same "bg_shells: a watch with options" \
+    "$(bgsh <<< $'  910 900   910 bash -c x\n  911 910   910 /usr/bin/python3.12 -u /x/dispatch-wait --follow')" "watch"
+same "bg_shells: a watch started without python in front" "$(bgsh <<< '  910 900   910 /x/bin/dispatch-wait')" "watch"
+same "bg_shells: a watch and a build" "$(bgsh <<< "$watch_sh"$'\n  920 900   920 bash -c make\n  921 920   920 make')" "job"
+same "bg_shells: a command that only mentions the watch" \
+    "$(bgsh <<< $'  910 900   910 bash -c grep dispatch-wait log\n  911 910   910 grep dispatch-wait log')" "job"
+same "bg_shells: a watch in the same shell as other work" "$(bgsh <<< "$watch_sh"$'\n  912 910   910 sleep 900')" "job"
+same "bg_shells: another claude's shell doesn't count" "$(bgsh <<< '  930 800   930 sleep 900')" ""
+same "bg_shells: a finished shell not yet reaped" "$(bgsh <<< '  930 900   930 [bash] <defunct>')" ""
 same "dash/undash round trip"  "$(undash "$(dash '')")|$(undash "$(dash 'a	b')")" "|a b"
 
 if [ "$fails" -gt 0 ]; then

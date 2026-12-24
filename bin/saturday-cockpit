@@ -71,6 +71,9 @@
 #                                   # unless this call passes claude flags or
 #                                   # sets CLAUDE_CMD. The summary names the
 #                                   # session each pane got.
+#                                   # A <name> whose pane is still running is
+#                                   # refused (use restart); its dir opens
+#                                   # another session from there.
 #                                   # --resume-last is a recognized synonym.
 #                                   # Mutually exclusive with --resume-picker.
 #   saturday-cockpit add --resume-picker <dir> [<dir> ...]
@@ -145,10 +148,27 @@
 #                                   # runs in, a pellicle pane, or the last).
 #   saturday-cockpit status        # SLOT NAME STATE DIR SESSION PANE, by
 #                                   # slot (the Alt+N number, not tmux's
-#                                   # pane index). STATE: busy/idle/... from
-#                                   # Claude's session record, suspended,
-#                                   # frozen (cgroup paused, e.g. by a
-#                                   # memory protector), dead, or watch.
+#                                   # pane index). STATE is one of:
+#                                   #   busy      working on a turn
+#                                   #   waiting   needs an answer from you
+#                                   #   idle      at its prompt; a message
+#                                   #             watch (dispatch-wait) may
+#                                   #             be running
+#                                   #   background-job  at its prompt, with
+#                                   #             some other background
+#                                   #             command still running
+#                                   #   shell     at its prompt with a
+#                                   #             background command that
+#                                   #             can't be identified
+#                                   #   suspended stopped with ctrl+z (wake)
+#                                   #   frozen    cgroup paused, e.g. by a
+#                                   #             memory protector
+#                                   #   dead      exited
+#                                   #   watch     a watch pane, not a claude
+#                                   #   -         no session record
+#                                   # busy, waiting, idle and shell are
+#                                   # Claude Code's own words, from its
+#                                   # session record; a new one shows as is.
 #   saturday-cockpit attention [session]
 #                                   # mark the panes that need you on their
 #                                   # border and print them ("?11 ●5 *3"):
@@ -516,6 +536,13 @@ plan_launches() {
                 bad=1; continue
             fi
             slot="$slots"
+            # its own session is taken, so a resume would open a second pane
+            # on some older one from the same dir
+            if [ "$resume" -eq 1 ] && backend_has_session &&
+                [[ " $(live_claude_slots | tr '\n' ' ') " == *" $slot "* ]]; then
+                echo "saturday-cockpit: '$d' is already running in slot $slot. Use 'restart $slot' to restart it, or pass its dir to open another session from there" >&2
+                bad=1; continue
+            fi
             abs="$(manifest_row_for_slot "$slot" | cut -f3)"
             if ! abs="$(abs_dir "$abs")"; then
                 echo "saturday-cockpit: '$d' was $(manifest_row_for_slot "$slot" | cut -f3), which is no longer a directory" >&2
@@ -850,8 +877,11 @@ add_watch_pane() {
 # remain-on-exit), suspended (ctrl+z — claude handles SIGTSTP itself and
 # stays in state S, so only its on-screen notice gives it away; `wake`
 # clears it), frozen (a memory protector paused the pane's cgroup; it
-# thaws when that protector does), watch for a watch pane, else the session record's own status
-# (busy, idle, ...), else "-".
+# thaws when that protector does), watch for a watch pane, else the session
+# record's own status (busy, idle, ...), else "-". The record says "shell"
+# for a session at its prompt with any background shell running. A pane that
+# listens for dispatch messages always has one, so that alone is shown as
+# idle, and anything else as background-job.
 pane_state() {
     local pane="$1" pid="$2" dead="$3" kind="$4" v
     if [ "$dead" = "1" ]; then echo dead; return; fi
@@ -862,6 +892,12 @@ pane_state() {
     if [ "$pid" != "-" ] && pane_frozen "$pid"; then echo frozen; return; fi
     if [ "$kind" = "watch" ]; then echo watch; return; fi
     if [ "$pid" != "-" ] && v="$(session_field "$pid" status)" && [ -n "$v" ]; then
+        if [ "$v" = shell ]; then
+            case "$(ps -eo pid=,ppid=,sid=,args= 2>/dev/null | bg_shells "$pid")" in
+                watch) v=idle ;;
+                job) v=background-job ;;
+            esac
+        fi
         echo "$v"; return
     fi
     echo "-"

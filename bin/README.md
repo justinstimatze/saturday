@@ -115,8 +115,26 @@ saturday-cockpit ~/Documents/lucida ~/Documents/saturday ~/src/groupchat
 saturday-cockpit add <dir> [<dir> ...]   # add pane(s) to a running cockpit
 saturday-cockpit stop                    # kill the cockpit window/session
 saturday-cockpit stop <slot|name|%pane>  # stop one pane, drop its manifest row
-saturday-cockpit status                  # list panes (pane_id, pid, cwd)
+saturday-cockpit status                  # slot, name, state, dir, session, pane
 ```
+
+`status` shows one of these states per pane:
+
+| State | Meaning |
+|---|---|
+| `busy` | working on a turn |
+| `waiting` | needs an answer from you |
+| `idle` | at its prompt; a message watch (`dispatch-wait`) may be running |
+| `background-job` | at its prompt, with some other background command still running |
+| `shell` | at its prompt with a background command that can't be identified |
+| `suspended` | stopped with ctrl+z; `saturday-cockpit wake` continues it |
+| `frozen` | its cgroup is paused, for example by a memory protector |
+| `dead` | exited |
+| `watch` | a `watch` pane, not a claude |
+| `-` | no session record |
+
+`busy`, `waiting`, `idle` and `shell` are Claude Code's own words from its
+session record, so a later version may show others.
 
 Session name is `cc-cockpit` (matches stage's activity allowlist). Hotkeys
 work anywhere in tmux once a cockpit has run once: `Alt+1`..`9` jumps to

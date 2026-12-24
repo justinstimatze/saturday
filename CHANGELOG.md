@@ -37,6 +37,11 @@ git tags. v0.4.0 is the first tag and covers everything since V0.3.1
 - `--prompt "text"` sends a new pane its first message and `--dispatch-name
   NAME` sets its MCP Dispatch agent name, at launch or with `add`. The name is
   kept across `restart` and `--resume`.
+- `status` shows `idle` for a pane whose only background shell is a dispatch
+  message watch, and `background-job` for one with anything else running.
+  Both used to show `shell`.
+- `add --resume <name>` refuses when that pane is still running. It used to
+  open a second pane on an older session from the same dir.
 
 ### Removed
 
