@@ -74,6 +74,8 @@ backend_check_not_nested() {
 # session is listening (API.md's own documented exit-code contract),
 # 0 when one is, so a lightweight read-only call substitutes cleanly.
 backend_has_session() { ttmux list-panes >/dev/null 2>&1; }
+# no resize verb without a client attached
+backend_ensure_size() { :; }
 backend_kill_session() { ttmux kill-session -t "$SESSION"; }
 backend_attach() { exec ttmux attach -t "$SESSION"; }
 

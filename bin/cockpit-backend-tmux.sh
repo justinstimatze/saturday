@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # cockpit-backend-tmux.sh — tmux backend for bin/saturday-cockpit.
 #
-# Behavior-preserving: every function here is the same tmux invocation
-# bin/saturday-cockpit made directly before the backend split existed, just
-# named and moved. See bin/cockpit-backend-ttmux.sh for the other backend,
-# whose header covers why the two diverge where they do.
+# Most functions here are the same tmux invocation bin/saturday-cockpit made
+# directly before the backend split existed, just named and moved. See
+# bin/cockpit-backend-ttmux.sh for the other backend, whose header covers why
+# the two diverge where they do.
 #
 # Not used by --boot: the Steel Battalion ritual's edge-splits, growth
 # animation, and respawn-based reveal stay inline in bin/saturday-cockpit
@@ -34,7 +34,54 @@ backend_attach() { exec tmux attach-session -t "$SESSION"; }
 # backend_new_session prints the first pane's id.
 backend_new_session() {
     local dir="$1" cmd="$2"
-    tmux new-session -d -s "$SESSION" -n "cockpit" -P -F '#{pane_id}' "cd '$dir' && exec $cmd"
+    local size=()
+    [ "$COCKPIT_HEADLESS" = 1 ] && size=(-x "${COCKPIT_SIZE%x*}" -y "${COCKPIT_SIZE#*x}")
+    tmux_start new-session -d -s "$SESSION" -n "cockpit" "${size[@]}" -P -F '#{pane_id}' "cd '$dir' && exec $cmd"
+}
+
+# tmux_start runs a tmux command that may start the server. A server stays in
+# the systemd unit of whatever started it, so one started by a service (a
+# Claude session under `claude remote-control`, a timer) is killed with it.
+# With no terminal and no server yet, start it in a scope of its own. From a
+# terminal, or without a systemd user manager, it's plain tmux.
+#
+# Newer systemd-run expands ${VAR} and $$ in its arguments, which would
+# rewrite a --prompt or a path; --expand-environment=no stops that. A version
+# without the option (before 254) doesn't expand under --scope.
+tmux_start() {
+    local scope=(systemd-run --user --scope --quiet --collect)
+    if [ "$COCKPIT_HEADLESS" = 1 ] && ! tmux list-sessions >/dev/null 2>&1; then
+        if "${scope[@]}" --expand-environment=no true >/dev/null 2>&1; then
+            scope+=(--expand-environment=no)
+        elif ! "${scope[@]}" true >/dev/null 2>&1; then
+            scope=()
+        fi
+    else
+        scope=()
+    fi
+    if [ "${#scope[@]}" -gt 0 ]; then
+        # the time too: a pid comes round again while an old scope still runs
+        "${scope[@]}" --unit="saturday-cockpit-$$-$(date +%s)" -- tmux "$@"
+    else
+        tmux "$@"
+    fi
+}
+
+# backend_ensure_size grows a cockpit nobody is attached to up to
+# COCKPIT_SIZE. tmux lays a detached session out at 80x24, too small to split
+# far or to read a pane's input box. An attached terminal decides the size
+# itself, and does again from the next attach on (hence the window-size unset;
+# resize-window sets it to manual).
+backend_ensure_size() {
+    local w h want_w="${COCKPIT_SIZE%x*}" want_h="${COCKPIT_SIZE#*x}"
+    [ -z "$(tmux list-clients -t "=$SESSION" 2>/dev/null)" ] || return 0
+    read -r w h <<< "$(tmux display-message -p -t "$SESSION:^" '#{window_width} #{window_height}')"
+    [ "$w" -ge "$want_w" ] && [ "$h" -ge "$want_h" ] && return 0
+    [ "$w" -gt "$want_w" ] && want_w="$w"
+    [ "$h" -gt "$want_h" ] && want_h="$h"
+    tmux set-option -t "$SESSION" default-size "${want_w}x$want_h"
+    tmux resize-window -t "$SESSION:^" -x "$want_w" -y "$want_h" || return 0
+    tmux set-option -wu -t "$SESSION:^" window-size
 }
 
 backend_list_pane_ids() {

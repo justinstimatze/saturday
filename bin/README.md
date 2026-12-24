@@ -115,14 +115,43 @@ saturday-cockpit ~/Documents/lucida ~/Documents/saturday ~/src/groupchat
 saturday-cockpit add <dir> [<dir> ...]   # add pane(s) to a running cockpit
 saturday-cockpit stop                    # kill the cockpit window/session
 saturday-cockpit stop <slot|name|%pane>  # stop one pane, drop its manifest row
-saturday-cockpit status                  # list panes (pane_id, pid, cwd)
+saturday-cockpit status                  # slot, name, state, dir, session, pane
 ```
+
+`status` shows one of these states per pane:
+
+| State | Meaning |
+|---|---|
+| `busy` | working on a turn |
+| `waiting` | needs an answer from you |
+| `idle` | at its prompt; a message watch (`dispatch-wait`) may be running |
+| `background-job` | at its prompt, with some other background command still running |
+| `shell` | at its prompt with a background command that can't be identified |
+| `suspended` | stopped with ctrl+z; `saturday-cockpit wake` continues it |
+| `frozen` | its cgroup is paused, for example by a memory protector |
+| `dead` | exited |
+| `watch` | a `watch` pane, not a claude |
+| `-` | no session record |
+
+`busy`, `waiting`, `idle` and `shell` are Claude Code's own words from its
+session record, so a later version may show others.
 
 Session name is `cc-cockpit` (matches stage's activity allowlist). Hotkeys
 work anywhere in tmux once a cockpit has run once: `Alt+1`..`9` jumps to
 pane N zoomed full-screen (press again to un-zoom), `Alt+0` forces the
 tiled overview, `Alt+n` (the letter) goes to the next pane with a question,
-else the one that finished longest ago unseen. See the script's own header comment for `add --resume`,
+else the one that finished longest ago unseen.
+
+It also starts without a terminal, from a service, a script or another
+Claude Code session. The tmux server then gets a systemd scope of its own, so
+it outlives the caller; the window is 240x70 (`COCKPIT_SIZE`) instead of
+tmux's 80x24; and a calling session's own variables stay out of the panes.
+`--prompt "text"` sends a new pane its first message, and `--dispatch-name
+NAME` sets its MCP Dispatch agent name; both take a single dir, at launch or
+with `add`. tmux refuses a launch line over about 16 KB, so for a longer
+message put it in a file and tell the session to read that.
+
+See the script's own header comment for `add --resume`,
 `add --pellicle`, and env overrides (`COCKPIT`, `COCKPIT_TILE`).
 
 ## Install
