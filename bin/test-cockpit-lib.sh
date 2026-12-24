@@ -127,6 +127,10 @@ same "with_dispatch_name replaces one" \
     "$(with_dispatch_name 'env MCP_DISPATCH_AGENT_ID=a-1 claude --rc' b)" "env MCP_DISPATCH_AGENT_ID=b claude --rc"
 same "with_dispatch_name keeps env's other variables" \
     "$(with_dispatch_name 'env FOO=1 MCP_DISPATCH_AGENT_ID=a-1 claude' b)" "env MCP_DISPATCH_AGENT_ID=b FOO=1 claude"
+same "with_dispatch_name leaves an env that has options alone" \
+    "$(with_dispatch_name 'env -u FOO claude' b)" "env MCP_DISPATCH_AGENT_ID=b env -u FOO claude"
+same "with_dispatch_name replaces one ahead of such an env" \
+    "$(with_dispatch_name 'env MCP_DISPATCH_AGENT_ID=a-1 env -u FOO claude' b)" "env MCP_DISPATCH_AGENT_ID=b env -u FOO claude"
 same "with_dispatch_name removes one" "$(with_dispatch_name 'env MCP_DISPATCH_AGENT_ID=a-1 claude --rc' '')" "claude --rc"
 same "with_dispatch_name removes only that" \
     "$(with_dispatch_name 'env FOO=1 MCP_DISPATCH_AGENT_ID=a-1 claude' '')" "env FOO=1 claude"

@@ -213,9 +213,11 @@ with_dispatch_name() {
     fi
     if [ -z "$2" ]; then
         printf '%s\n' "$cmd"
-    else
-        printf 'env MCP_DISPATCH_AGENT_ID=%s %s\n' "$2" "${cmd#env }"
+        return
     fi
+    # join an existing env, unless it has options: they can't follow a setting
+    [[ "$cmd" =~ ^env\ +[^-\ ] ]] && cmd="${cmd#env }"
+    printf 'env MCP_DISPATCH_AGENT_ID=%s %s\n' "$2" "$cmd"
 }
 
 # resume_id prints the session id after `--resume` in a command string, if
