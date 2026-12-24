@@ -130,7 +130,8 @@ it outlives the caller; the window is 240x70 (`COCKPIT_SIZE`) instead of
 tmux's 80x24; and a calling session's own variables stay out of the panes.
 `--prompt "text"` sends a new pane its first message, and `--dispatch-name
 NAME` sets its MCP Dispatch agent name; both take a single dir, at launch or
-with `add`.
+with `add`. tmux refuses a launch line over about 16 KB, so for a longer
+message put it in a file and tell the session to read that.
 
 See the script's own header comment for `add --resume`,
 `add --pellicle`, and env overrides (`COCKPIT`, `COCKPIT_TILE`).

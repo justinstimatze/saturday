@@ -45,12 +45,13 @@ chmod +x "$fake"
 export CLAUDE_CMD="$fake"
 
 # a systemd-run on PATH that records its use; SCOPE_FAIL=1 makes it act like
-# a host with no user manager
+# a host with no user manager, SCOPE_OLD=1 like a version before 254
 real_systemd_run="$(command -v systemd-run || true)"
 cat > "$fixture/bin/systemd-run" <<'SH'
 #!/bin/sh
 echo "$*" >> "$FIXTURE/scopes"
 [ -z "${SCOPE_FAIL:-}" ] || exit 1
+case "${SCOPE_OLD:-} $*" in "1 "*--expand-environment*) exit 1 ;; esac
 while [ "${1#-}" != "$1" ]; do [ "$1" = -- ] && { shift; break; }; shift; done
 exec "$@"
 SH
@@ -108,6 +109,10 @@ reset
 COCKPIT_SIZE=300x90 SCOPE_FAIL=1 "$cockpit" "$work" > /dev/null 2>&1; rc=$?
 same "without a systemd user manager it still starts" "$rc $(panes)" "0 1"
 same "  at COCKPIT_SIZE" "$(size)" "300x90"
+reset
+SCOPE_OLD=1 "$cockpit" "$work" > /dev/null 2>&1; rc=$?
+same "a systemd-run without --expand-environment still gives a scope" \
+    "$rc $(grep -c -- '--scope.* tmux new-session' "$fixture/scopes")" "0 1"
 COCKPIT_SIZE=wide "$cockpit" status > /dev/null 2>&1; rc=$?
 same "a COCKPIT_SIZE that isn't CxR is a usage error" "$rc" "2"
 
@@ -185,6 +190,11 @@ if [ -n "$real_systemd_run" ] && systemd-run --user --scope --quiet --collect tr
         -- "$cockpit" "$work" > /dev/null 2>&1
     sleep 0.5
     same "a cockpit started by a systemd service outlives it" "$(panes)" "1"
+    reset
+    # shellcheck disable=SC2016  # literal on purpose
+    msg='keep ${HOME} and $$ as they are'
+    "$cockpit" --prompt "$msg" "$work" > /dev/null 2>&1
+    same "systemd-run doesn't expand variables in --prompt" "$(launches 1)" "-|--|$msg|"
 else
     echo "skip a cockpit started by a systemd service outlives it (no systemd user manager)"
 fi

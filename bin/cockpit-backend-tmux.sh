@@ -44,10 +44,24 @@ backend_new_session() {
 # Claude session under `claude remote-control`, a timer) is killed with it.
 # With no terminal and no server yet, start it in a scope of its own. From a
 # terminal, or without a systemd user manager, it's plain tmux.
+#
+# Newer systemd-run expands ${VAR} and $$ in its arguments, which would
+# rewrite a --prompt or a path; --expand-environment=no stops that. A version
+# without the option (before 254) doesn't expand under --scope.
 tmux_start() {
-    if [ "$COCKPIT_HEADLESS" = 1 ] && ! tmux list-sessions >/dev/null 2>&1 &&
-        systemd-run --user --scope --quiet --collect true >/dev/null 2>&1; then
-        systemd-run --user --scope --quiet --collect --unit="saturday-cockpit-$$" -- tmux "$@"
+    local scope=(systemd-run --user --scope --quiet --collect)
+    if [ "$COCKPIT_HEADLESS" = 1 ] && ! tmux list-sessions >/dev/null 2>&1; then
+        if "${scope[@]}" --expand-environment=no true >/dev/null 2>&1; then
+            scope+=(--expand-environment=no)
+        elif ! "${scope[@]}" true >/dev/null 2>&1; then
+            scope=()
+        fi
+    else
+        scope=()
+    fi
+    if [ "${#scope[@]}" -gt 0 ]; then
+        # the time too: a pid comes round again while an old scope still runs
+        "${scope[@]}" --unit="saturday-cockpit-$$-$(date +%s)" -- tmux "$@"
     else
         tmux "$@"
     fi
