@@ -9,6 +9,7 @@ set -uo pipefail
 lib="${COCKPIT_LIB:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/cockpit-lib.sh}"
 # shellcheck source=cockpit-lib.sh
 source "$lib"
+unset COCKPIT_RESUME_PROMPT   # a cockpit pane may export one; the tests want the default
 
 fixture="$(mktemp -d)"
 trap 'rm -rf "$fixture"' EXIT
