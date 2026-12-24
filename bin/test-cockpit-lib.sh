@@ -9,6 +9,7 @@ set -uo pipefail
 lib="${COCKPIT_LIB:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/cockpit-lib.sh}"
 # shellcheck source=cockpit-lib.sh
 source "$lib"
+unset COCKPIT_RESUME_PROMPT   # a cockpit pane may export one; the tests want the default
 
 fixture="$(mktemp -d)"
 trap 'rm -rf "$fixture"' EXIT
@@ -107,6 +108,34 @@ same "with_kickoff: an empty COCKPIT_RESUME_PROMPT resumes silently" \
 same "with_kickoff: a custom prompt with quotes survives the shell" \
     "$(last_arg "$(COCKPIT_RESUME_PROMPT="it's \"back\" \$HOME" with_kickoff 'claude --resume 3f2a-9')")" "it's \"back\" \$HOME"
 
+same "with_kickoff: --prompt reaches a fresh session after --" \
+    "$(FIRST_PROMPT="it's a go" with_kickoff 'claude --rc')" "claude --rc -- 'it'\\''s a go'"
+same "with_kickoff: --prompt follows the resume prompt, as one argument" \
+    "$(last_arg "$(COCKPIT_RESUME_PROMPT=Back. FIRST_PROMPT=Go. with_kickoff 'claude --resume 3f2a-9')")" "Back. Go."
+
+same "session_env_names: a session's own variables, not a user's settings" \
+    "$(printf '%s\n' PATH=/bin CLAUDECODE=1 CLAUDE_CODE_SESSION_ID=a CLAUDE_CODE_HOST_CREDS_FILE=f CLAUDE_CODE_STARTER_SAVES_NOTHING=1 \
+        CLAUDE_CONFIG_DIR=/c CLAUDE_CODE_USE_BEDROCK=1 CLAUDE_CODE_OAUTH_TOKEN=t CLAUDE_CMD=c TMPDIR=/tmp/claude-1000/x |
+        session_env_names | tr '\n' ' ')" "CLAUDECODE CLAUDE_CODE_SESSION_ID CLAUDE_CODE_HOST_CREDS_FILE CLAUDE_CODE_STARTER_SAVES_NOTHING TMPDIR "
+same "session_env_names: an ordinary TMPDIR isn't one" \
+    "$(printf '%s\n' CLAUDECODE=1 TMPDIR=/home/u/tmp | session_env_names)" "CLAUDECODE"
+same "session_env_names: nothing outside a session" \
+    "$(printf '%s\n' MCP_DISPATCH_AGENT_ID=mine CLAUDE_CODE_ENTRYPOINT=cli | session_env_names)" ""
+
+same "with_dispatch_name sets one" "$(with_dispatch_name 'claude --rc' a-1)" "env MCP_DISPATCH_AGENT_ID=a-1 claude --rc"
+same "with_dispatch_name replaces one" \
+    "$(with_dispatch_name 'env MCP_DISPATCH_AGENT_ID=a-1 claude --rc' b)" "env MCP_DISPATCH_AGENT_ID=b claude --rc"
+same "with_dispatch_name keeps env's other variables" \
+    "$(with_dispatch_name 'env FOO=1 MCP_DISPATCH_AGENT_ID=a-1 claude' b)" "env MCP_DISPATCH_AGENT_ID=b FOO=1 claude"
+same "with_dispatch_name leaves an env that has options alone" \
+    "$(with_dispatch_name 'env -u FOO claude' b)" "env MCP_DISPATCH_AGENT_ID=b env -u FOO claude"
+same "with_dispatch_name replaces one ahead of such an env" \
+    "$(with_dispatch_name 'env MCP_DISPATCH_AGENT_ID=a-1 env -u FOO claude' b)" "env MCP_DISPATCH_AGENT_ID=b env -u FOO claude"
+same "with_dispatch_name removes one" "$(with_dispatch_name 'env MCP_DISPATCH_AGENT_ID=a-1 claude --rc' '')" "claude --rc"
+same "with_dispatch_name removes only that" \
+    "$(with_dispatch_name 'env FOO=1 MCP_DISPATCH_AGENT_ID=a-1 claude' '')" "env FOO=1 claude"
+same "dispatch_name, none" "$(dispatch_name 'claude --rc')" ""
+
 same "with_flags appends a new flag" "$(with_flags 'claude --rc' --dangerously-skip-permissions)" "claude --rc --dangerously-skip-permissions"
 same "with_flags replaces a flag and its value" "$(with_flags 'claude --model sonnet --rc' --model opus)" "claude --rc --model opus"
 same "with_flags replaces the --flag=value form" "$(with_flags 'claude --model=sonnet --rc' --model opus)" "claude --rc --model opus"
@@ -187,6 +216,29 @@ status_out='live agents: 3
 same "deaf_mail_panes: walks a deaf agent up to its pane" \
     "$(COCKPIT_PROC_ROOT="$ds/proc" deaf_mail_panes 900 333 <<< "$status_out")" "900 2"
 same "parent_pid: a comm with a space" "$(COCKPIT_PROC_ROOT="$ds/proc" parent_pid 602)" "1"
+# claude 900 has an MCP server in its own session, plus the processes on stdin
+bgsh() { { printf '  900   1   900 claude --model x\n  901 900   900 python3 /x/server.py\n'; cat; } | bg_shells 900; }
+watch_sh='  910 900   910 bash -c eval /x/bin/dispatch-wait
+  911 910   910 python3 /x/bin/dispatch-wait'
+same "bg_shells: no background shell" "$(bgsh < /dev/null)" ""
+same "bg_shells: only a message watch" "$(bgsh <<< "$watch_sh")" "watch"
+same "bg_shells: a watch with options" \
+    "$(bgsh <<< $'  910 900   910 bash -c x\n  911 910   910 /usr/bin/python3.12 -u /x/dispatch-wait --follow')" "watch"
+same "bg_shells: a watch started without python in front" "$(bgsh <<< '  910 900   910 /x/bin/dispatch-wait')" "watch"
+same "bg_shells: a watch and a build" "$(bgsh <<< "$watch_sh"$'\n  920 900   920 bash -c make\n  921 920   920 make')" "job"
+same "bg_shells: a command that only mentions the watch" \
+    "$(bgsh <<< $'  910 900   910 bash -c grep dispatch-wait log\n  911 910   910 grep dispatch-wait log')" "job"
+same "bg_shells: a watch in the same shell as other work" "$(bgsh <<< "$watch_sh"$'\n  912 910   910 sleep 900')" "job"
+same "bg_shells: a job orphaned in the watch's shell" \
+    "$(bgsh <<< "$watch_sh"$'\n  912   1   910 sleep 900')" "job"
+same "bg_shells: a program that started a watch itself" \
+    "$(bgsh <<< $'  910 900   910 bash -c x\n  911 910   910 python3 loop.py\n  912 911   910 python3 /x/dispatch-wait')" "job"
+same "bg_shells: a watch run through uv and timeout" \
+    "$(bgsh <<< $'  910 900   910 /bin/bash -c x\n  911 910   910 timeout 60 uv run /x/dispatch-wait\n  912 911   910 /x/uv run /x/dispatch-wait\n  913 912   910 /x/python3 /x/dispatch-wait')" "watch"
+same "bg_shells: a job with <defunct> in its arguments" \
+    "$(bgsh <<< "$watch_sh"$'\n  920 900   920 grep -r <defunct> /x')" "job"
+same "bg_shells: another claude's shell doesn't count" "$(bgsh <<< '  930 800   930 sleep 900')" ""
+same "bg_shells: a finished shell not yet reaped" "$(bgsh <<< '  930 900   930 [bash] <defunct>')" ""
 same "dash/undash round trip"  "$(undash "$(dash '')")|$(undash "$(dash 'a	b')")" "|a b"
 
 if [ "$fails" -gt 0 ]; then

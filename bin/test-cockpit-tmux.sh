@@ -13,9 +13,11 @@ fi
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 cockpit="$here/saturday-cockpit"
-fixture="$(cd "$(mktemp -d)" && pwd -P)"
+# Stop if either mktemp fails. An empty TMUX_TMPDIR means the default socket,
+# and the kill-server below would take down the real cockpit.
+fixture="$(mktemp -d)" && fixture="$(cd "$fixture" && pwd -P)" || exit 1
 # a unix socket path must fit in 108 bytes, so the socket dir is short
-sock="$(mktemp -d /tmp/cockpit-test.XXXXXX)"
+sock="$(mktemp -d /tmp/cockpit-test.XXXXXX)" || exit 1
 export HOME="$fixture/home" XDG_STATE_HOME="$fixture/state" TMUX_TMPDIR="$sock"
 export COCKPIT=cc-test COCKPIT_RESUME_PROMPT=''
 unset TMUX TMUX_PANE
@@ -100,6 +102,18 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$fixture/launches" ] && break; sleep 0.1
 same "  resuming the slot's own session" "$(cat "$fixture/launches")" "--resume sess-own"
 same "  in slot 2's pane" "$(tmux display-message -p -t "$p2" '#{pane_dead}')" "0"
 
+mkdir -p "$HOME/.claude/sessions"
+record() { # record <pane> <session> <status>: what Claude Code would write
+    printf '{"sessionId":"%s","cwd":"%s","status":"%s"}' "$2" "$jup" "$3" \
+        > "$HOME/.claude/sessions/$(tmux display-message -p -t "$1" '#{pane_pid}').json"
+}
+record "$p2" sess-own idle
+CLAUDE_CMD="$fake" "$cockpit" add --resume Alpha > "$fixture/add-live.out" 2>&1; rc=$?
+same "add --resume <name> on a running pane is refused" "$rc" "1"
+same "  opens no second pane" "$(panes)" "2"
+same "  and names the slot" "$(grep -c 'already running in slot 2' "$fixture/add-live.out")" "1"
+rm -f "$HOME/.claude/sessions/"*.json
+
 tmux select-pane -t "$p1"; tmux resize-pane -Z -t "$p1"
 CLAUDE_CMD="$fake --resume sess-newer" "$cockpit" add "$jup" > "$fixture/add2.out" 2>&1
 same "add leaves focus and zoom on the pane in use" \
@@ -168,6 +182,46 @@ tmux detach-client -s cc-test
 echo "stopped t9" > "$FAKE_STATE/$p3"; marks > /dev/null
 echo "working t10" > "$FAKE_STATE/$p3"
 same "working clears it" "$(marks)" ""
+
+# STATE for a claude at its prompt with background shells. bgclaude <command>...
+# runs each in a session of its own, as Claude Code does, then plays claude.
+mkdir -p "$fixture/disp"
+printf 'import time\ntime.sleep(600)\n' > "$fixture/disp/dispatch-wait"
+cat > "$fixture/bgclaude" <<'EOF'
+#!/usr/bin/env python3
+import subprocess, sys, time
+for c in sys.argv[1:]:
+    subprocess.Popen(["bash", "-c", c + "; :"], start_new_session=True)
+time.sleep(600)
+EOF
+chmod +x "$fixture/bgclaude"
+state() { # state <record status> <background command>...
+    local rec="$1" pid n cmd
+    shift
+    cmd="exec '$fixture/bgclaude'"
+    [ "$#" -gt 0 ] && cmd+="$(printf ' %q' "$@")"
+    tmux respawn-pane -k -t "${p2:?}" "$cmd"
+    pid="$(tmux display-message -p -t "$p2" '#{pane_pid}')"
+    for _ in $(seq 1 50); do # until every shell has started its command
+        n="$(ps -eo pid=,ppid=,sid= | awk -v r="$pid" '
+            { up[$1] = $2 } $2 == r && $3 == $1 { sh[$1] } END { for (p in up) if (up[p] in sh) n++; print n + 0 }')"
+        [ "$n" -ge "$#" ] && break
+        sleep 0.1
+    done
+    record "$p2" sess-own "$rec"
+    "$cockpit" status 2>/dev/null | awk '$1 == 2 { print $3 }'
+    ps -eo pid=,ppid=,sid= | awk -v r="${pid:?}" '$2 == r && $3 == $1 { print "-" $1 }' | xargs -r kill --
+}
+build
+wait_cmd="python3 '$fixture/disp/dispatch-wait'"
+same "status: at its prompt with only a message watch is idle" "$(state shell "$wait_cmd")" "idle"
+same "status: with other work it is background-job" "$(state shell "$wait_cmd" "sleep 600")" "background-job"
+same "status: no shell to be seen, the record's word stands" "$(state shell)" "shell"
+same "status: a busy pane with a watch stays busy" "$(state busy "$wait_cmd")" "busy"
+printf '#!/bin/sh\nexit 1\n' > "$fixture/bin/ps"; chmod +x "$fixture/bin/ps"
+record "$p2" sess-own shell
+same "status: ps failing, the record's word stands" "$("$cockpit" status 2>/dev/null | awk '$1 == 2 { print $3 }')" "shell"
+rm -f "$fixture/bin/ps"
 
 if [ "$fails" -gt 0 ]; then
     cat "$fixture/add.out" 2>/dev/null

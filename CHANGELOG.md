@@ -27,6 +27,21 @@ git tags. v0.4.0 is the first tag and covers everything since V0.3.1
   minute after the turn ended. `?` also covers a question with no dialog on
   screen.
 - `add` leaves focus and zoom on the pane you're in (tmux backend).
+- Starting with no terminal attached (from a service, a script or another
+  Claude Code session) now works: the window is 240x70 instead of 80x24
+  (`COCKPIT_SIZE`), the tmux server gets a systemd scope of its own instead of
+  dying with the caller's unit, and the calling session's own variables no
+  longer reach the panes, which made them look headless. `add` also grows a
+  small cockpit nobody is attached to, and clears those variables from a
+  server that already has them. At a terminal nothing changes.
+- `--prompt "text"` sends a new pane its first message and `--dispatch-name
+  NAME` sets its MCP Dispatch agent name, at launch or with `add`. The name is
+  kept across `restart` and `--resume`.
+- `status` shows `idle` for a pane whose only background shell is a dispatch
+  message watch, and `background-job` for one with anything else running.
+  Both used to show `shell`.
+- `add --resume <name>` refuses when that pane is still running. It used to
+  open a second pane on an older session from the same dir.
 
 ### Removed
 

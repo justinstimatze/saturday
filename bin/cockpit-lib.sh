@@ -151,18 +151,73 @@ shq_word() {
 # and nothing tells it so until a person types. Set it empty to resume silently.
 COCKPIT_RESUME_PROMPT_DEFAULT="saturday-cockpit resumed this session in a new process. Background tasks, Monitor watches and message waits (such as dispatch-wait) from before are gone: re-arm the ones you had running, read any messages that arrived meanwhile, then carry on from where you left off."
 
-# with_kickoff <cmd> prints <cmd> with the resume prompt appended as claude's
-# positional first message, shell-quoted for the `exec $cmd` launch line. Only
-# a command resuming a named session gets it: a fresh session or the
-# --resume picker has nothing to pick back up. Apply it at launch only, never
-# to what tag_pane records, so a restart doesn't stack a second prompt.
+# with_kickoff <cmd> prints <cmd> with a first message appended as claude's
+# positional prompt, shell-quoted for the `exec $cmd` launch line: the resume
+# prompt when the command resumes a named session (a fresh session or the
+# --resume picker has nothing to pick back up), then $FIRST_PROMPT, which
+# `--prompt` sets. Apply it at launch only, never to what tag_pane records, so
+# a restart doesn't send it again. The "--" before a --prompt text keeps a
+# preceding flag with an optional value (--remote-control [name]) from taking
+# the text as that value.
 with_kickoff() {
-    local prompt="${COCKPIT_RESUME_PROMPT-$COCKPIT_RESUME_PROMPT_DEFAULT}"
-    if [ -n "$prompt" ] && [ -n "$(resume_id "$1")" ]; then
-        printf '%s %s\n' "$1" "$(shq "$prompt")"
+    local prompt="" sep=""
+    [ -n "$(resume_id "$1")" ] && prompt="${COCKPIT_RESUME_PROMPT-$COCKPIT_RESUME_PROMPT_DEFAULT}"
+    if [ -n "${FIRST_PROMPT:-}" ]; then
+        prompt="${prompt:+$prompt }$FIRST_PROMPT"
+        sep="-- "
+    fi
+    if [ -n "$prompt" ]; then
+        printf '%s %s%s\n' "$1" "$sep" "$(shq "$prompt")"
     else
         printf '%s\n' "$1"
     fi
+}
+
+# session_env_names reads `env` or `tmux show-environment -g` output on stdin
+# and prints the names of the variables that identify one running Claude Code
+# session: its ids, sockets, entrypoint, host app, and MCP Dispatch name. A
+# pane that inherits them is taken for a child of that session, and for
+# headless if that one was. Settings a user exports (CLAUDE_CONFIG_DIR,
+# CLAUDE_CODE_USE_BEDROCK, CLAUDE_CODE_OAUTH_TOKEN, ...) aren't listed. TMPDIR
+# counts only when it is a session's own temp dir. Prints nothing unless
+# CLAUDECODE is there too, so an environment that didn't come from a session
+# is left alone.
+session_env_names() {
+    awk -F= '
+        $1 == "CLAUDECODE" { inside = 1 }
+        $1 ~ /^(CLAUDECODE|AI_AGENT|MCP_DISPATCH_AGENT_ID|CLAUDE_(PID|EFFORT|ENV_FILE|JOB_DIR))$/ ||
+        $1 ~ /^CLAUDE_SESSION_[A-Z_]+$/ ||
+        $1 ~ /^CLAUDE_CODE_(ENTRYPOINT|EXECPATH|SSE_PORT|REMOTE|PERSONS_COREDUMP_FILTER)$/ ||
+        $1 ~ /^CLAUDE_CODE_(SESSION|CHILD|BRIDGE|MESSAGING|HOST|REMOTE|STARTER)_[A-Z_]+$/ ||
+        ($1 == "TMPDIR" && $2 ~ /\/claude-[0-9]+(\/|$)/) { names[++n] = $1 }
+        END { if (inside) for (i = 1; i <= n; i++) print names[i] }'
+}
+
+# dispatch_name <cmd> prints the MCP Dispatch agent name a command sets.
+dispatch_name() {
+    [[ " $1 " =~ \ MCP_DISPATCH_AGENT_ID=([^ ]*)\  ]] && printf '%s\n' "${BASH_REMATCH[1]}"
+    return 0
+}
+
+# with_dispatch_name <cmd> <name> prints <cmd> setting that agent name in
+# place of any it already set; an empty name just removes it. It lives in the
+# command so that the manifest and `restart` keep it.
+with_dispatch_name() {
+    local cmd="$1" old
+    old="$(dispatch_name "$cmd")"
+    if [ -n "$old" ]; then
+        cmd="${cmd/"env MCP_DISPATCH_AGENT_ID=$old "/env }"
+        cmd="${cmd/" MCP_DISPATCH_AGENT_ID=$old "/ }"
+        # an env left with nothing to set goes too
+        [[ "$cmd" =~ ^env\ +([^-=\ ][^=\ ]*(\ .*)?)$ ]] && cmd="${BASH_REMATCH[1]}"
+    fi
+    if [ -z "$2" ]; then
+        printf '%s\n' "$cmd"
+        return
+    fi
+    # join an existing env, unless it has options: they can't follow a setting
+    [[ "$cmd" =~ ^env\ +[^-\ ] ]] && cmd="${cmd#env }"
+    printf 'env MCP_DISPATCH_AGENT_ID=%s %s\n' "$2" "$cmd"
 }
 
 # resume_id prints the session id after `--resume` in a command string, if
@@ -231,6 +286,54 @@ parent_pid() {
     s="${s##*) }"
     read -r _ s _ <<< "$s"
     printf '%s\n' "$s"
+}
+
+# bg_shells <pid> reads `ps -eo pid=,ppid=,sid=,args=` on stdin and says what
+# the claude process <pid> has running in the background: "watch" when every
+# background shell only waits on MCP Dispatch's dispatch-wait, "job" when any
+# runs something else, nothing when none can be seen. Claude Code starts each
+# background shell as a child leading a session of its own; its MCP servers
+# stay in claude's. A shell is judged by what it is running now, not by its
+# command text: every process under it, or orphaned in its session, must be a
+# watch, or a shell or plain wrapper with only watches below. Two things don't
+# show: a job that left for a session of its own (setsid), and shell builtins
+# looping beside a watch.
+bg_shells() {
+    awk -v root="$1" '
+        function base(p) { sub(/.*\//, "", p); return p }
+        function is_watch(p,    w, n, i) {
+            n = split(args[p], w, " ")
+            i = 1
+            if (base(w[1]) ~ /^python[0-9.]*$/) for (i = 2; i < n && w[i] ~ /^-/; i++);
+            return base(w[i]) == "dispatch-wait"
+        }
+        function is_wrapper(p,    w) {
+            split(args[p], w, " ")
+            return base(w[1]) ~ /^-?(ba|da|z|k)?sh$|^(uv|timeout)$/
+        }
+        function has_job(p,    k, n, i) {
+            if (is_watch(p)) return 0
+            n = split(kids[p], k, " ")
+            if (n == 0 || !is_wrapper(p)) return 1
+            for (i = 1; i <= n; i++) if (has_job(k[i])) return 1
+            return 0
+        }
+        $4 ~ /^\[/ && /\] <defunct>$/ { next }
+        {
+            pid = $1; up[pid] = $2; sid[pid] = $3; kids[$2] = kids[$2] " " pid
+            if ($2 == root && $3 == pid) shells[pid] = 1
+            sub(/^ *[0-9]+ +[0-9]+ +[0-9]+ +/, ""); args[pid] = $0
+        }
+        END {
+            for (p in sid) {
+                # a shell, or a process in its session whose parent has exited
+                if (!(sid[p] in shells)) continue
+                if (p != sid[p] && (up[p] in sid) && sid[up[p]] == sid[p]) continue
+                out = "watch"
+                if (has_job(p)) { out = "job"; break }
+            }
+            if (out) print out
+        }'
 }
 
 # deaf_mail_panes reads `dispatch-status` (MCP Dispatch's relay snapshot) on

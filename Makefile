@@ -62,9 +62,10 @@ vet:
 
 # saturday-cockpit is bash, not Go, so none of the Go gates see it.
 shell-check:
-	@shellcheck -x -P SCRIPTDIR -S warning bin/saturday-cockpit bin/saturday-cockpit-term bin/cockpit-*.sh bin/test-cockpit-lib.sh bin/test-cockpit-tmux.sh
+	@shellcheck -x -P SCRIPTDIR -S warning bin/saturday-cockpit bin/saturday-cockpit-term bin/cockpit-*.sh bin/test-cockpit-*.sh
 	@bin/test-cockpit-lib.sh >/dev/null || bin/test-cockpit-lib.sh
 	@bin/test-cockpit-tmux.sh >/dev/null || bin/test-cockpit-tmux.sh
+	@bin/test-cockpit-detached.sh >/dev/null || bin/test-cockpit-detached.sh
 
 lint:
 	@golangci-lint run ./...
