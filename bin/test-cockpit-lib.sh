@@ -229,6 +229,14 @@ same "bg_shells: a watch and a build" "$(bgsh <<< "$watch_sh"$'\n  920 900   920
 same "bg_shells: a command that only mentions the watch" \
     "$(bgsh <<< $'  910 900   910 bash -c grep dispatch-wait log\n  911 910   910 grep dispatch-wait log')" "job"
 same "bg_shells: a watch in the same shell as other work" "$(bgsh <<< "$watch_sh"$'\n  912 910   910 sleep 900')" "job"
+same "bg_shells: a job orphaned in the watch's shell" \
+    "$(bgsh <<< "$watch_sh"$'\n  912   1   910 sleep 900')" "job"
+same "bg_shells: a program that started a watch itself" \
+    "$(bgsh <<< $'  910 900   910 bash -c x\n  911 910   910 python3 loop.py\n  912 911   910 python3 /x/dispatch-wait')" "job"
+same "bg_shells: a watch run through uv and timeout" \
+    "$(bgsh <<< $'  910 900   910 /bin/bash -c x\n  911 910   910 timeout 60 uv run /x/dispatch-wait\n  912 911   910 /x/uv run /x/dispatch-wait\n  913 912   910 /x/python3 /x/dispatch-wait')" "watch"
+same "bg_shells: a job with <defunct> in its arguments" \
+    "$(bgsh <<< "$watch_sh"$'\n  920 900   920 grep -r <defunct> /x')" "job"
 same "bg_shells: another claude's shell doesn't count" "$(bgsh <<< '  930 800   930 sleep 900')" ""
 same "bg_shells: a finished shell not yet reaped" "$(bgsh <<< '  930 900   930 [bash] <defunct>')" ""
 same "dash/undash round trip"  "$(undash "$(dash '')")|$(undash "$(dash 'a	b')")" "|a b"

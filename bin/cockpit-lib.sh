@@ -293,8 +293,11 @@ parent_pid() {
 # background shell only waits on MCP Dispatch's dispatch-wait, "job" when any
 # runs something else, nothing when none can be seen. Claude Code starts each
 # background shell as a child leading a session of its own; its MCP servers
-# stay in claude's. A shell is judged by what it is running now, the leaves
-# of its process tree, not by its command text.
+# stay in claude's. A shell is judged by what it is running now, not by its
+# command text: every process under it, or orphaned in its session, must be a
+# watch, or a shell or plain wrapper with only watches below. Two things don't
+# show: a job that left for a session of its own (setsid), and shell builtins
+# looping beside a watch.
 bg_shells() {
     awk -v root="$1" '
         function base(p) { sub(/.*\//, "", p); return p }
@@ -304,20 +307,31 @@ bg_shells() {
             if (base(w[1]) ~ /^python[0-9.]*$/) for (i = 2; i < n && w[i] ~ /^-/; i++);
             return base(w[i]) == "dispatch-wait"
         }
+        function is_wrapper(p,    w) {
+            split(args[p], w, " ")
+            return base(w[1]) ~ /^-?(ba|da|z|k)?sh$|^(uv|timeout)$/
+        }
         function has_job(p,    k, n, i) {
             if (is_watch(p)) return 0
             n = split(kids[p], k, " ")
+            if (n == 0 || !is_wrapper(p)) return 1
             for (i = 1; i <= n; i++) if (has_job(k[i])) return 1
-            return n == 0
+            return 0
         }
-        /<defunct>/ { next }
+        $4 ~ /^\[/ && /\] <defunct>$/ { next }
         {
-            pid = $1; kids[$2] = kids[$2] " " pid
+            pid = $1; up[pid] = $2; sid[pid] = $3; kids[$2] = kids[$2] " " pid
             if ($2 == root && $3 == pid) shells[pid] = 1
             sub(/^ *[0-9]+ +[0-9]+ +[0-9]+ +/, ""); args[pid] = $0
         }
         END {
-            for (s in shells) { out = "watch"; if (has_job(s)) { out = "job"; break } }
+            for (p in sid) {
+                # a shell, or a process in its session whose parent has exited
+                if (!(sid[p] in shells)) continue
+                if (p != sid[p] && (up[p] in sid) && sid[up[p]] == sid[p]) continue
+                out = "watch"
+                if (has_job(p)) { out = "job"; break }
+            }
             if (out) print out
         }'
 }
