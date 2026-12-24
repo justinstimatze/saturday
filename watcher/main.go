@@ -35,6 +35,7 @@ import (
 	"os/signal"
 	"os/user"
 	"path/filepath"
+	"regexp"
 	"runtime/debug"
 	"sort"
 	"strings"
@@ -258,12 +259,24 @@ func humanOrigin(raw json.RawMessage) bool {
 // in records that carry no other sign of it.
 var machineTextPrefixes = []string{
 	"<command-", "<local-command-", "<task-notification>", "<system-reminder>",
-	"[Request interrupted by user",
+	"<bash-", "[Request interrupted by user",
 }
+
+// slashCommand matches the record of a slash command. Its arguments are the
+// user's own words; a command without any says nothing worth routing on.
+var slashCommand = regexp.MustCompile(`(?s)^<command-(?:name|message)>.*?<command-args>(.*)</command-args>`)
+var slashCommandName = regexp.MustCompile(`<command-name>/?([^<]*)</command-name>`)
 
 func setUserTurn(st *State, text string) {
 	t := strings.TrimSpace(text)
 	if t == "" {
+		return
+	}
+	if m := slashCommand.FindStringSubmatch(t); m != nil {
+		args, name := strings.TrimSpace(m[1]), slashCommandName.FindStringSubmatch(t)
+		if args != "" && name != nil {
+			st.LastUserTurn = head("/"+name[1]+" "+args, 500)
+		}
 		return
 	}
 	for _, p := range machineTextPrefixes {
