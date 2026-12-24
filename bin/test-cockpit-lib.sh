@@ -108,6 +108,30 @@ same "with_kickoff: an empty COCKPIT_RESUME_PROMPT resumes silently" \
 same "with_kickoff: a custom prompt with quotes survives the shell" \
     "$(last_arg "$(COCKPIT_RESUME_PROMPT="it's \"back\" \$HOME" with_kickoff 'claude --resume 3f2a-9')")" "it's \"back\" \$HOME"
 
+same "with_kickoff: --prompt reaches a fresh session after --" \
+    "$(FIRST_PROMPT="it's a go" with_kickoff 'claude --rc')" "claude --rc -- 'it'\\''s a go'"
+same "with_kickoff: --prompt follows the resume prompt, as one argument" \
+    "$(last_arg "$(COCKPIT_RESUME_PROMPT=Back. FIRST_PROMPT=Go. with_kickoff 'claude --resume 3f2a-9')")" "Back. Go."
+
+same "session_env_names: a session's own variables, not a user's settings" \
+    "$(printf '%s\n' PATH=/bin CLAUDECODE=1 CLAUDE_CODE_SESSION_ID=a CLAUDE_CODE_HOST_CREDS_FILE=f CLAUDE_CODE_STARTER_SAVES_NOTHING=1 \
+        CLAUDE_CONFIG_DIR=/c CLAUDE_CODE_USE_BEDROCK=1 CLAUDE_CODE_OAUTH_TOKEN=t CLAUDE_CMD=c TMPDIR=/tmp/claude-1000/x |
+        session_env_names | tr '\n' ' ')" "CLAUDECODE CLAUDE_CODE_SESSION_ID CLAUDE_CODE_HOST_CREDS_FILE CLAUDE_CODE_STARTER_SAVES_NOTHING TMPDIR "
+same "session_env_names: an ordinary TMPDIR isn't one" \
+    "$(printf '%s\n' CLAUDECODE=1 TMPDIR=/home/u/tmp | session_env_names)" "CLAUDECODE"
+same "session_env_names: nothing outside a session" \
+    "$(printf '%s\n' MCP_DISPATCH_AGENT_ID=mine CLAUDE_CODE_ENTRYPOINT=cli | session_env_names)" ""
+
+same "with_dispatch_name sets one" "$(with_dispatch_name 'claude --rc' a-1)" "env MCP_DISPATCH_AGENT_ID=a-1 claude --rc"
+same "with_dispatch_name replaces one" \
+    "$(with_dispatch_name 'env MCP_DISPATCH_AGENT_ID=a-1 claude --rc' b)" "env MCP_DISPATCH_AGENT_ID=b claude --rc"
+same "with_dispatch_name keeps env's other variables" \
+    "$(with_dispatch_name 'env FOO=1 MCP_DISPATCH_AGENT_ID=a-1 claude' b)" "env MCP_DISPATCH_AGENT_ID=b FOO=1 claude"
+same "with_dispatch_name removes one" "$(with_dispatch_name 'env MCP_DISPATCH_AGENT_ID=a-1 claude --rc' '')" "claude --rc"
+same "with_dispatch_name removes only that" \
+    "$(with_dispatch_name 'env FOO=1 MCP_DISPATCH_AGENT_ID=a-1 claude' '')" "env FOO=1 claude"
+same "dispatch_name, none" "$(dispatch_name 'claude --rc')" ""
+
 same "with_flags appends a new flag" "$(with_flags 'claude --rc' --dangerously-skip-permissions)" "claude --rc --dangerously-skip-permissions"
 same "with_flags replaces a flag and its value" "$(with_flags 'claude --model sonnet --rc' --model opus)" "claude --rc --model opus"
 same "with_flags replaces the --flag=value form" "$(with_flags 'claude --model=sonnet --rc' --model opus)" "claude --rc --model opus"

@@ -151,17 +151,70 @@ shq_word() {
 # and nothing tells it so until a person types. Set it empty to resume silently.
 COCKPIT_RESUME_PROMPT_DEFAULT="saturday-cockpit resumed this session in a new process. Background tasks, Monitor watches and message waits (such as dispatch-wait) from before are gone: re-arm the ones you had running, read any messages that arrived meanwhile, then carry on from where you left off."
 
-# with_kickoff <cmd> prints <cmd> with the resume prompt appended as claude's
-# positional first message, shell-quoted for the `exec $cmd` launch line. Only
-# a command resuming a named session gets it: a fresh session or the
-# --resume picker has nothing to pick back up. Apply it at launch only, never
-# to what tag_pane records, so a restart doesn't stack a second prompt.
+# with_kickoff <cmd> prints <cmd> with a first message appended as claude's
+# positional prompt, shell-quoted for the `exec $cmd` launch line: the resume
+# prompt when the command resumes a named session (a fresh session or the
+# --resume picker has nothing to pick back up), then $FIRST_PROMPT, which
+# `--prompt` sets. Apply it at launch only, never to what tag_pane records, so
+# a restart doesn't send it again. The "--" before a --prompt text keeps a
+# preceding flag with an optional value (--remote-control [name]) from taking
+# the text as that value.
 with_kickoff() {
-    local prompt="${COCKPIT_RESUME_PROMPT-$COCKPIT_RESUME_PROMPT_DEFAULT}"
-    if [ -n "$prompt" ] && [ -n "$(resume_id "$1")" ]; then
-        printf '%s %s\n' "$1" "$(shq "$prompt")"
+    local prompt="" sep=""
+    [ -n "$(resume_id "$1")" ] && prompt="${COCKPIT_RESUME_PROMPT-$COCKPIT_RESUME_PROMPT_DEFAULT}"
+    if [ -n "${FIRST_PROMPT:-}" ]; then
+        prompt="${prompt:+$prompt }$FIRST_PROMPT"
+        sep="-- "
+    fi
+    if [ -n "$prompt" ]; then
+        printf '%s %s%s\n' "$1" "$sep" "$(shq "$prompt")"
     else
         printf '%s\n' "$1"
+    fi
+}
+
+# session_env_names reads `env` or `tmux show-environment -g` output on stdin
+# and prints the names of the variables that identify one running Claude Code
+# session: its ids, sockets, entrypoint, host app, and MCP Dispatch name. A
+# pane that inherits them is taken for a child of that session, and for
+# headless if that one was. Settings a user exports (CLAUDE_CONFIG_DIR,
+# CLAUDE_CODE_USE_BEDROCK, CLAUDE_CODE_OAUTH_TOKEN, ...) aren't listed. TMPDIR
+# counts only when it is a session's own temp dir. Prints nothing unless
+# CLAUDECODE is there too, so an environment that didn't come from a session
+# is left alone.
+session_env_names() {
+    awk -F= '
+        $1 == "CLAUDECODE" { inside = 1 }
+        $1 ~ /^(CLAUDECODE|AI_AGENT|MCP_DISPATCH_AGENT_ID|CLAUDE_(PID|EFFORT|ENV_FILE|JOB_DIR))$/ ||
+        $1 ~ /^CLAUDE_SESSION_[A-Z_]+$/ ||
+        $1 ~ /^CLAUDE_CODE_(ENTRYPOINT|EXECPATH|SSE_PORT|REMOTE|PERSONS_COREDUMP_FILTER)$/ ||
+        $1 ~ /^CLAUDE_CODE_(SESSION|CHILD|BRIDGE|MESSAGING|HOST|REMOTE|STARTER)_[A-Z_]+$/ ||
+        ($1 == "TMPDIR" && $2 ~ /\/claude-[0-9]+(\/|$)/) { names[++n] = $1 }
+        END { if (inside) for (i = 1; i <= n; i++) print names[i] }'
+}
+
+# dispatch_name <cmd> prints the MCP Dispatch agent name a command sets.
+dispatch_name() {
+    [[ " $1 " =~ \ MCP_DISPATCH_AGENT_ID=([^ ]*)\  ]] && printf '%s\n' "${BASH_REMATCH[1]}"
+    return 0
+}
+
+# with_dispatch_name <cmd> <name> prints <cmd> setting that agent name in
+# place of any it already set; an empty name just removes it. It lives in the
+# command so that the manifest and `restart` keep it.
+with_dispatch_name() {
+    local cmd="$1" old
+    old="$(dispatch_name "$cmd")"
+    if [ -n "$old" ]; then
+        cmd="${cmd/"env MCP_DISPATCH_AGENT_ID=$old "/env }"
+        cmd="${cmd/" MCP_DISPATCH_AGENT_ID=$old "/ }"
+        # an env left with nothing to set goes too
+        [[ "$cmd" =~ ^env\ +([^-=\ ][^=\ ]*(\ .*)?)$ ]] && cmd="${BASH_REMATCH[1]}"
+    fi
+    if [ -z "$2" ]; then
+        printf '%s\n' "$cmd"
+    else
+        printf 'env MCP_DISPATCH_AGENT_ID=%s %s\n' "$2" "${cmd#env }"
     fi
 }
 

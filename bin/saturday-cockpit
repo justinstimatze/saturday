@@ -101,6 +101,18 @@
 #                                   # session is. Single-dir only (one title
 #                                   # can't label a whole batch); add panes
 #                                   # one at a time to title each.
+#   saturday-cockpit [add] --prompt "text" <dir>
+#                                   # send "text" as the session's first
+#                                   # message. claude gets it as its prompt
+#                                   # argument, so nothing is typed into the
+#                                   # pane. Under --resume it follows the
+#                                   # resume prompt. Sent once: a restart
+#                                   # doesn't repeat it. Single-dir only.
+#   saturday-cockpit [add] --dispatch-name NAME <dir>
+#                                   # set the pane's MCP Dispatch agent name
+#                                   # (MCP_DISPATCH_AGENT_ID). Kept across
+#                                   # restart and --resume. Refused if a live
+#                                   # pane has it. Single-dir only.
 #   saturday-cockpit restart [<slot>|<name>|<%pane>] [<claude flags>...]
 #                                   # respawn a pane's claude in place,
 #                                   # resuming the exact session it holds
@@ -186,6 +198,10 @@
 #                terminal width each). A genuinely dynamic/weighted layout
 #                remains a separate, deferred piece of work — this is a
 #                better static default in the meantime, not that rewrite.
+#   COCKPIT_SIZE  <cols>x<rows> for a cockpit no terminal is attached to
+#                (default 240x70; tmux's own is 80x24). Used when started
+#                without a terminal, and by `add` and `watch` to grow one
+#                that is smaller. An attached terminal sets its own size.
 #   COCKPIT_BOOT_STUB  instrument-pane script for --boot's assembly phase
 #                (default: saturday-cockpit-boot-stub). Invoked per pane as
 #                <stub> <label> --role <main|gauge|scope|radar|strip>
@@ -209,6 +225,11 @@
 #                and to re-arm them; set it empty to resume silently.
 #   COCKPIT_WATCH_MAX_PANES  cockpit-window pane count at which `watch`
 #                opens a detached window of its own instead (default 9).
+#
+# Started without a terminal (a Claude Code Bash call, a service, a script),
+# the tmux server gets a systemd scope of its own, so it outlives the caller.
+# Started from inside a Claude Code session, that session's own variables
+# (session id, entrypoint, sockets) are kept out of the panes.
 #
 # Pair with stage zoom/tile on mayor:
 #   saturday-mayor ... --stage-sock /tmp/saturday-stage.sock --stage-zoom
@@ -236,6 +257,17 @@ else
     tmux set-environment -g CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP 1 2>/dev/null || true
 fi
 LAYOUT="${COCKPIT_TILE:-tiled}"
+COCKPIT_SIZE="${COCKPIT_SIZE:-240x70}"
+if ! [[ "$COCKPIT_SIZE" =~ ^[1-9][0-9]*x[1-9][0-9]*$ ]]; then
+    echo "saturday-cockpit: COCKPIT_SIZE must look like 240x70, not: $COCKPIT_SIZE" >&2
+    exit 2
+fi
+# no terminal here, so nothing will attach when the launch is done
+COCKPIT_HEADLESS=0
+# shellcheck disable=SC2034  # read by the sourced backend file
+[ -t 1 ] || COCKPIT_HEADLESS=1
+FIRST_PROMPT=""   # --prompt, read by with_kickoff
+DISPATCH_NAME=""  # --dispatch-name, read by plan_launches
 LAST_PANE=""    # set by add_pane / add_pane_pellicle
 PLAN_SLOTS=()   # per-argument manifest slot for plan_launches (bare --resume)
 COCKPIT_BACKEND="${COCKPIT_BACKEND:-tmux}"
@@ -252,6 +284,17 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/cockpit-backend-${COCKP
 # shellcheck source=cockpit-lib.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/cockpit-lib.sh"
 backend_require
+
+# Panes take the tmux server's environment, and the server takes that of
+# whoever starts it. Called from inside a Claude Code session, that is the
+# session's own identity, so drop it here, and from a server that already
+# picked it up.
+for v in $(env | session_env_names); do unset "$v"; done
+if [ "$COCKPIT_BACKEND" = tmux ]; then
+    for v in $(tmux show-environment -g 2>/dev/null | session_env_names); do
+        tmux set-environment -gu "$v"
+    done
+fi
 
 # Alt+letter pane-jump keys for panes 10+ (Alt+1..9 covers panes 1-9, Alt+0
 # is the overview reset — see bind_hotkeys). Ordered by physical proximity
@@ -372,6 +415,27 @@ live_claude_slots() {
     return 0
 }
 
+# live_dispatch_names prints the dispatch name of every pane still running.
+live_dispatch_names() {
+    local dead cmd
+    while IFS=$'\t' read -r _ _ _ dead _ _ _ _ _ cmd _; do
+        [ "$dead" = 1 ] || dispatch_name "$cmd"
+    done < <(backend_pane_details)
+}
+
+# check_single_dir_flags <dir-count> refuses --prompt or --dispatch-name for a
+# batch, and a name that isn't one plain word.
+check_single_dir_flags() {
+    if [ "$1" -gt 1 ] && [ -n "$FIRST_PROMPT$DISPATCH_NAME" ]; then
+        echo "saturday-cockpit: --prompt and --dispatch-name only apply to a single <dir>" >&2
+        exit 2
+    fi
+    if [ -n "$DISPATCH_NAME" ] && ! [[ "$DISPATCH_NAME" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]]; then
+        echo "saturday-cockpit: --dispatch-name takes letters, digits, _ . and -, not: $DISPATCH_NAME" >&2
+        exit 2
+    fi
+}
+
 # idle_slot_pane <slot> prints the pane in that slot when it is a claude
 # pane with no live session (dead or a shell), so a resume can respawn it
 # in place instead of adding a second pane for the same project.
@@ -411,7 +475,15 @@ idle_slot_pane() {
 plan_launches() {
     LAUNCH_DIRS=(); LAUNCH_CMDS=(); LAUNCH_TITLES=(); LAUNCH_NOTES=(); LAUNCH_SLOTS=()
     local d abs row slots slot res sid base title kind rtitle rname rcmd rsid k=-1
-    local misses=() bad=0 taken=()
+    local misses=() bad=0 taken=() dnames=() dname
+    # dispatch names live panes answer to: two on one name would share an inbox
+    if backend_has_session; then
+        mapfile -t dnames < <(live_dispatch_names)
+    fi
+    if [ -n "$DISPATCH_NAME" ] && [[ " ${dnames[*]} " == *" $DISPATCH_NAME "* ]]; then
+        echo "saturday-cockpit: a live pane already has the dispatch name $DISPATCH_NAME" >&2
+        exit 1
+    fi
     # sessions live panes hold; a dead or shell pane's last one stays free
     if backend_has_session; then
         # shellcheck disable=SC2046  # slot numbers, one word each
@@ -463,6 +535,15 @@ plan_launches() {
             title="$(undash "$rtitle")"
             [ -z "$title" ] && title="$(undash "$rname")"
         fi
+        # a remembered dispatch name stays with the pane that still has it
+        dname="$(dispatch_name "$base")"
+        if [ -n "$DISPATCH_NAME" ]; then
+            base="$(with_dispatch_name "$base" "$DISPATCH_NAME")"
+        elif [ -n "$dname" ] && [ "$base" != "$CLAUDE_CMD" ] && [[ " ${dnames[*]} " == *" $dname "* ]]; then
+            base="$(with_dispatch_name "$base" "")"
+        fi
+        dname="$(dispatch_name "$base")"
+        [ -n "$dname" ] && dnames+=("$dname")
         LAUNCH_DIRS+=("$abs")
         LAUNCH_TITLES+=("$title")
         LAUNCH_SLOTS+=("$slot")
@@ -1200,6 +1281,7 @@ case "${1:-}" in
         fi
         wname="${wname:-$(basename "$1")}"
         wcmd="$(printf '%q ' "$@")"
+        backend_ensure_size
         manifest_refresh
         add_watch_pane "$wname" "$wdir" "$own_window" "${wcmd% }"
         bind_hotkeys
@@ -1235,6 +1317,8 @@ case "${1:-}" in
                         exit 2
                     fi
                     title="$2"; shift 2 ;;
+                --prompt) FIRST_PROMPT="${2:?--prompt needs a value}"; shift 2 ;;
+                --dispatch-name) DISPATCH_NAME="${2:?--dispatch-name needs a value}"; shift 2 ;;
                 --) shift; break ;;
                 --*)
                     echo "saturday-cockpit: unknown flag: $1" >&2
@@ -1258,15 +1342,17 @@ case "${1:-}" in
         fi
         reuse_flags=$(( yolo == 0 && rc == 0 && resume_picker == 0 && CLAUDE_CMD_EXPLICIT == 0 ))
         if [ "$#" -lt 1 ]; then
-            echo "usage: saturday-cockpit add [--pellicle] [--resume [--allow-fresh] | --resume-picker] [--dangerously-skip-permissions] [--remote-control|--rc] [--title <name>] <dir> [<dir> ...]" >&2
+            echo "usage: saturday-cockpit add [--pellicle] [--resume [--allow-fresh] | --resume-picker] [--dangerously-skip-permissions] [--remote-control|--rc] [--title <name>] [--prompt <text>] [--dispatch-name <name>] <dir> [<dir> ...]" >&2
             exit 2
         fi
         if [ -n "$title" ] && [ "$#" -gt 1 ]; then
             echo "saturday-cockpit: --title only applies to a single <dir> — add panes one at a time to title each" >&2
             exit 2
         fi
+        check_single_dir_flags "$#"
         manifest_refresh
         plan_launches "$@"
+        backend_ensure_size
         n="$#"; i=0; respawned=0
         for idx in "${!LAUNCH_DIRS[@]}"; do
             i=$((i + 1))
@@ -1339,6 +1425,8 @@ while [ "$#" -gt 0 ]; do
         --resume-picker) resume_picker=1; shift ;;
         --dangerously-skip-permissions) yolo=1; shift ;;
         --remote-control|--rc) rc=1; shift ;;
+        --prompt) FIRST_PROMPT="${2:?--prompt needs a value}"; shift 2 ;;
+        --dispatch-name) DISPATCH_NAME="${2:?--dispatch-name needs a value}"; shift 2 ;;
         --boot)
             boot=1; shift
             # `--boot fast` = original-SB ~1s snap pacing (a dir literally
@@ -1411,8 +1499,8 @@ if [ "$#" -lt 1 ]; then
     fi
 fi
 if [ "$#" -lt 1 ]; then
-    echo "usage: saturday-cockpit [--resume [--allow-fresh] | --resume-picker] [--dangerously-skip-permissions] [--remote-control|--rc] <dir> [<dir> ...]" >&2
-    echo "       saturday-cockpit add [--pellicle] [--resume [--allow-fresh] | --resume-picker] [--dangerously-skip-permissions] [--remote-control|--rc] <dir> [<dir> ...]" >&2
+    echo "usage: saturday-cockpit [--resume [--allow-fresh] | --resume-picker] [--dangerously-skip-permissions] [--remote-control|--rc] [--prompt <text>] [--dispatch-name <name>] <dir> [<dir> ...]" >&2
+    echo "       saturday-cockpit add [--pellicle] [--resume [--allow-fresh] | --resume-picker] [--dangerously-skip-permissions] [--remote-control|--rc] [--prompt <text>] [--dispatch-name <name>] <dir> [<dir> ...]" >&2
     echo "       saturday-cockpit stop|status" >&2
     exit 2
 fi
@@ -1420,6 +1508,7 @@ fi
 # Resolve every dir (and every --resume) up front so we don't build a
 # half-cockpit. From here on "$@" holds the absolute dirs, and
 # LAUNCH_CMDS[k] is the command for the k-th of them.
+check_single_dir_flags "$#"
 plan_launches "$@"
 set -- "${LAUNCH_DIRS[@]}"
 
@@ -1442,7 +1531,7 @@ if [ "$boot" -eq 1 ]; then
     # overhead term main's checklist starts before the last peripheral's
     # test does.
     prim_delay=$(( $# * 810 + 500 ))
-    # Size the detached session to the launching terminal (fallback for
+    # Size the detached session to the launching terminal (COCKPIT_SIZE for
     # headless callers) — a detached new-session defaults to 80x24, which
     # would make the ritual compute its geometry against a window nobody
     # ever sees; sized to the real terminal, attaching mid-boot from
@@ -1451,9 +1540,9 @@ if [ "$boot" -eq 1 ]; then
         boot_w="$( (tput cols) 2>/dev/null || echo 220 )"
         boot_h="$( (tput lines) 2>/dev/null || echo 50 )"
     else
-        boot_w=220; boot_h=50
+        boot_w="${COCKPIT_SIZE%x*}"; boot_h="${COCKPIT_SIZE#*x}"
     fi
-    firstpane="$(tmux new-session -d -s "$SESSION" -n "cockpit" -x "$boot_w" -y "$boot_h" -P -F '#{pane_id}' \
+    firstpane="$(tmux_start new-session -d -s "$SESSION" -n "cockpit" -x "$boot_w" -y "$boot_h" -P -F '#{pane_id}' \
         "cd '$first' && exec $(stub_cmd_for "$first" main "" "$prim_delay")")"
     tmux set-option -t "$SESSION" remain-on-exit on
 else

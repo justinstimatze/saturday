@@ -122,7 +122,17 @@ Session name is `cc-cockpit` (matches stage's activity allowlist). Hotkeys
 work anywhere in tmux once a cockpit has run once: `Alt+1`..`9` jumps to
 pane N zoomed full-screen (press again to un-zoom), `Alt+0` forces the
 tiled overview, `Alt+n` (the letter) goes to the next pane with a question,
-else the one that finished longest ago unseen. See the script's own header comment for `add --resume`,
+else the one that finished longest ago unseen.
+
+It also starts without a terminal, from a service, a script or another
+Claude Code session. The tmux server then gets a systemd scope of its own, so
+it outlives the caller; the window is 240x70 (`COCKPIT_SIZE`) instead of
+tmux's 80x24; and a calling session's own variables stay out of the panes.
+`--prompt "text"` sends a new pane its first message, and `--dispatch-name
+NAME` sets its MCP Dispatch agent name; both take a single dir, at launch or
+with `add`.
+
+See the script's own header comment for `add --resume`,
 `add --pellicle`, and env overrides (`COCKPIT`, `COCKPIT_TILE`).
 
 ## Install
