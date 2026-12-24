@@ -21,7 +21,6 @@ package main
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -499,6 +498,9 @@ func (w *Watcher) processFile(path, project string, info os.FileInfo, initial bo
 	}
 }
 
+// readEventsFrom parses the complete lines after offset and returns the
+// offset just past the last of them. A line still being written has no
+// newline yet, so it is left for the next poll.
 func readEventsFrom(path string, offset int64) ([]Event, int64) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -508,22 +510,19 @@ func readEventsFrom(path string, offset int64) ([]Event, int64) {
 	if _, err := f.Seek(offset, 0); err != nil {
 		return nil, offset
 	}
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
+	r := bufio.NewReaderSize(f, 64*1024)
 	var events []Event
-	for scanner.Scan() {
-		line := bytes.TrimSpace(scanner.Bytes())
-		if len(line) == 0 {
-			continue
+	for {
+		line, err := r.ReadBytes('\n')
+		if err != nil {
+			return events, offset
 		}
+		offset += int64(len(line))
 		var e Event
-		if err := json.Unmarshal(line, &e); err != nil {
-			continue
+		if json.Unmarshal(line, &e) == nil {
+			events = append(events, e)
 		}
-		events = append(events, e)
 	}
-	pos, _ := f.Seek(0, 1)
-	return events, pos
 }
 
 // prune removes sessions whose JSONL is gone or whose last activity

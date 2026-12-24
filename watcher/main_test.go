@@ -2,7 +2,10 @@ package main
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestEncodedHomePrefix(t *testing.T) {
@@ -100,4 +103,49 @@ func TestLastUserTurnIsTheUsers(t *testing.T) {
 			t.Errorf("LastToolResultTail = %q", st.LastToolResultTail)
 		}
 	})
+}
+
+func TestHalfWrittenLineIsReadOnceComplete(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	add := func(s string) {
+		t.Helper()
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if _, err := f.WriteString(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := newWatcher(nil, time.Hour, 30)
+	poll := func(initial bool) *SessionEntry {
+		t.Helper()
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.processFile(path, "p", info, initial)
+		return w.sessions[path]
+	}
+
+	add(`{"type":"user","message":{"content":"one"}}` + "\n")
+	poll(true)
+	const line = `{"type":"user","message":{"content":"two"}}` + "\n"
+	add(line[:20])
+	if got := poll(false); got.EventsSeen != 1 || got.State.LastUserTurn != "one" {
+		t.Fatalf("after half a line: %d events, last turn %q", got.EventsSeen, got.State.LastUserTurn)
+	}
+	add(line[20:])
+	if got := poll(false); got.EventsSeen != 2 || got.State.LastUserTurn != "two" {
+		t.Errorf("after the rest: %d events, last turn %q; want 2, \"two\"", got.EventsSeen, got.State.LastUserTurn)
+	}
+
+	// A whole line and the start of the next in one poll.
+	add(line + line[:20])
+	poll(false)
+	add(line[20:])
+	if got := poll(false); got.EventsSeen != 4 {
+		t.Errorf("got %d events, want 4", got.EventsSeen)
+	}
 }

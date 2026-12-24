@@ -19,6 +19,8 @@ git tags. v0.4.0 is the first tag and covers everything since V0.3.1
 - The router and expander see the last thing you said as the last user turn,
   including a queued prompt. Before, it was often a compaction summary, a hook's
   output or a background task notice.
+- The watcher no longer loses a transcript line that was half written when it
+  looked.
 
 ### harness (new)
 
