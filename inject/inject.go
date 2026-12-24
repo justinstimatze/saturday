@@ -422,10 +422,11 @@ func DirectWriteUserTurn(jsonlPath, sessionID, cwd, text string) error {
 // --- headless fallback ---
 
 // Headless runs `claude --resume <sessionID> --print <text>` and returns
-// the number of bytes in the assistant's reply. Cwd anchors the JSONL
-// resolution — without it the resolver looks under the wrong project dir
-// and fails with "No conversation found" (State.Cwd is recorded by the
-// watcher from the session's own JSONL events). Stdin is redirected from
+// the number of bytes in the assistant's reply. Cwd is the folder the
+// resumed turn works in: State.Cwd, the session's most recent one. It
+// doesn't have to be the project folder. Claude Code 2.1.358 finds the
+// transcript by id from any folder and appends to it in place. The folder
+// must exist, though: exec fails on a deleted one. Stdin is redirected from
 // /dev/null: `--print` still reads stdin if attached to a tty, and without
 // this the headless inject hangs ~3s waiting on user input even though text
 // is already on the command line (see INJECTION.md gotchas).
